@@ -1188,6 +1188,75 @@ const SpendEngine = (() => {
     return recs;
   }
 
+  // Parse Swiggy web export JSON (from swiggy.com /dapi/order/all)
+  function parseSwiggyWebOrder(o) {
+    if (!o || o.order_status === 'Cancelled' || o.order_status === 'Failed') return null;
+    const amount = parseAmount(o.net_total ?? o.order_total ?? 0);
+    if (amount <= 0) return null;
+
+    const orderTimeStr = o.order_time || o.created_at || '';
+    let isoDate = new Date().toISOString().slice(0, 10);
+    let time24 = '00:00';
+    if (orderTimeStr) {
+      const m = String(orderTimeStr).match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
+      if (m) {
+        isoDate = m[1];
+        time24 = m[2];
+      } else {
+        const d = new Date(orderTimeStr);
+        if (!isNaN(d.getTime())) {
+          isoDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+          time24 = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        }
+      }
+    }
+
+    const orderType = String(o.order_type || o.restaurant_name || '').toLowerCase();
+    const isInstamart = orderType.includes('instamart') || o.is_instamart === true;
+    const restaurant = isInstamart ? '' : String(o.restaurant_name || '').trim();
+    const itemsArr = Array.isArray(o.order_items)
+      ? o.order_items.map(it => `${it.name || it.item_name || ''}${it.quantity > 1 ? ` x${it.quantity}` : ''}`.trim()).filter(Boolean)
+      : [];
+    const itemsSummary = itemsArr.slice(0, 5).join(', ');
+    const payMethod = String(o.payment_method || o.payment_type || 'Swiggy').trim();
+    const place = isInstamart ? 'SWIGGY INSTAMART' : (restaurant ? `SWIGGY — ${restaurant.toUpperCase()}` : 'SWIGGY');
+    const noteText = itemsSummary
+      ? `Items: ${itemsSummary}`
+      : (isInstamart ? 'Swiggy Instamart order' : (restaurant ? `Restaurant: ${restaurant}` : 'Swiggy order'));
+
+    return {
+      id: makeId('sww', [o.order_id || '', isoDate, time24, amount]),
+      source: 'gmail',
+      sources: ['swiggy'],
+      isSwiggyReceipt: true,
+      swiggyType: isInstamart ? 'instamart' : 'food',
+      swiggyRestaurant: restaurant,
+      swiggyItems: itemsSummary,
+      date: isoDate,
+      time: time24,
+      timeDisplay: time24,
+      timestamp: `${isoDate}T${time24}:00`,
+      place,
+      merchantKey: place,
+      amount,
+      drcr: 'DR',
+      account: /swiggy money/i.test(payMethod) ? 'Swiggy Money' : (isInstamart ? 'Swiggy Instamart' : `Swiggy (${payMethod})`),
+      bank: 'Swiggy Money',
+      walletId: 'swiggy_money',
+      axioExpense: '',
+      axioIncome: '',
+      axioCategory: '',
+      category: isInstamart ? 'GROCERIES' : 'ONLINE FOOD',
+      kind: 'wallet_spend',
+      kindReason: noteText,
+      tags: '#SwiggyExport',
+      note: noteText,
+      manualOverride: false,
+      duplicateOf: null,
+      flags: [isInstamart ? 'Receipt: Instamart' : 'Receipt: Food']
+    };
+  }
+
   return {
     DEFAULT_CATEGORIES,
     DEFAULT_WALLETS,
@@ -1196,6 +1265,7 @@ const SpendEngine = (() => {
     normalizeMerchantKey,
     parseAxioCSV,
     parseBankEmail,
+    parseSwiggyWebOrder,
     classifyAll,
     computeAnalytics,
     fmtINR

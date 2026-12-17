@@ -1150,8 +1150,13 @@ function handleFiles(files) {
           } else if (Array.isArray(data)) {
             const parsed = [];
             for (const item of data) {
-              if (item.amount) parsed.push(item);
-              else {
+              if (item.order_id && (item.order_total !== undefined || item.net_total !== undefined)) {
+                const sw = SpendEngine.parseSwiggyWebOrder(item);
+                if (sw) parsed.push(sw);
+                else ignoredEmails++;
+              } else if (item.amount) {
+                parsed.push(item);
+              } else {
                 const p = SpendEngine.parseBankEmail(item);
                 if (p) parsed.push(p);
                 else ignoredEmails++;
