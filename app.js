@@ -1785,7 +1785,9 @@ function openEditModal(txId) {
 
   document.getElementById('editKind').value = tx.kind;
   document.getElementById('editNote').value = tx.note || '';
-  document.getElementById('editRemember').checked = true;
+  // Don't auto-remember multi-category merchants (e.g. SWIGGY = Food OR Instamart, AMAZON = Shopping OR Bills)
+  const isMultiCatMerchant = /^(SWIGGY|AMAZON|FLIPKART|PAYTM|GPAY|PHONEPE|UPI)$/i.test((tx.merchantKey || '').trim());
+  document.getElementById('editRemember').checked = !isMultiCatMerchant;
   toggleWalletRow();
 
   document.getElementById('editModal').classList.add('open');
@@ -2323,6 +2325,21 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('reclassifyAllBtn').addEventListener('click', () => {
     reclassifyAndRender();
     showToast('Re-ran all rules & deduplication.');
+  });
+
+  document.getElementById('forceUpdateAppBtn')?.addEventListener('click', async () => {
+    showToast('Clearing cache & pulling latest SpendLens…');
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map(k => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.unregister()));
+      }
+    } catch (_) {}
+    location.replace(location.pathname + '?v=' + Date.now());
   });
 
   document.getElementById('clearDataBtn').addEventListener('click', () => {
