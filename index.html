@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" href="icon-192.png" />
   <title>SpendLens — Personal Spend & Wallet Tracker</title>
-  <link rel="stylesheet" href="styles.css?v=43" />
+  <link rel="stylesheet" href="styles.css?v=44" />
 </head>
 <body>
   <div class="app-shell">
@@ -48,6 +48,7 @@
       <button class="tab-btn" data-tab="breakdown">Where It Goes (Breakdown)</button>
       <button class="tab-btn" data-tab="transactions">Transactions <span id="txCountBadge"></span></button>
       <button class="tab-btn" data-tab="wallets">Wallets & Family</button>
+      <button class="tab-btn" data-tab="ai">✨ AI Coach</button>
       <button class="tab-btn" data-tab="rules">Rules & Memory</button>
       <button class="tab-btn" data-tab="import">Import & Gmail Sync</button>
     </nav>
@@ -282,6 +283,78 @@
       <div class="wallet-grid" id="familyGrid"></div>
     </section>
 
+    <!-- AI SPEND COACH TAB -->
+    <section class="tab-panel" id="tab-ai">
+      <div class="card ai-tab-card">
+        <div class="ai-tab-head">
+          <div>
+            <h3 style="margin:0;font-size:16px;">✨ AI Spend Coach</h3>
+            <div style="font-size:11.5px;color:var(--muted);" id="aiScopeInfo">Anonymized summary • Choose period →</div>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <select id="aiScopeSelect" class="input" style="font-size:12px;padding:5px 8px;">
+              <option value="CURRENT">Top Bar Period</option>
+              <option value="LAST_3M">Last 3 Months</option>
+              <option value="LAST_6M">Last 6 Months</option>
+              <option value="THIS_FY">This FY (Apr–Mar)</option>
+              <option value="LAST_12M" selected>Last 12 Months</option>
+              <option value="ALL">All Time</option>
+            </select>
+            <button class="btn btn-sm" id="aiNewChatBtn" type="button" title="Clear conversation">New Chat</button>
+          </div>
+        </div>
+
+        <details id="aiSettingsDetails" class="ai-settings-box">
+          <summary>⚙️ API Key, Model & Life-Events Context</summary>
+          <div style="margin-top:10px;">
+            <div class="form-row">
+              <label>Life Events / Context Note (saved locally)</label>
+              <textarea class="input" id="aiContextInput" rows="2" placeholder="e.g. Last year included my wedding & house renovation — separate one-offs from normal monthly habits."></textarea>
+            </div>
+            <div class="grid-2" style="margin-bottom:0;">
+              <div class="form-row">
+                <label>One-Off Threshold (₹)</label>
+                <input type="number" class="input" id="aiOutlierInput" min="0" step="1000" value="25000" placeholder="25000" />
+              </div>
+              <div class="form-row">
+                <label>Gemini Model</label>
+                <select id="aiModelSelect">
+                  <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Recommended)</option>
+                  <option value="gemini-3.5-flash">Gemini 3.5 Flash (Balanced)</option>
+                  <option value="gemini-3.5-pro">Gemini 3.5 Pro (Deepest)</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row">
+              <label style="display:flex;justify-content:space-between;align-items:center;">
+                <span>Gemini API Key (device-only)</span>
+                <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="font-size:11px;color:var(--accent);">Get key ↗</a>
+              </label>
+              <div style="display:flex;gap:6px;">
+                <input type="password" class="input" id="aiApiKeyInput" placeholder="AIza..." autocomplete="off" style="flex:1;" />
+                <button class="btn btn-sm" id="aiClearKeyBtn" type="button">Clear</button>
+              </div>
+            </div>
+            <button class="btn btn-sm" id="copyAiPromptBtn" type="button" style="width:100%;">📋 Copy Anonymized Summary Prompt (Zero-Cloud)</button>
+          </div>
+        </details>
+
+        <div class="ai-quick-prompts" id="aiQuickPrompts">
+          <button class="chip" type="button" data-ai-q="Where am I wasting the most money? Give exact ₹ numbers and realistic monthly savings.">💸 Money leaks</button>
+          <button class="chip" type="button" data-ai-q="Separate my normal recurring monthly lifestyle spend from my one-off major spends and tell me my true monthly baseline.">💍 Baseline vs one-offs</button>
+          <button class="chip" type="button" data-ai-q="Audit my Online Food, Dining, and Groceries (including Swiggy/Instamart items). What habits should I change?">🍔 Food & Instamart</button>
+          <button class="chip" type="button" data-ai-q="Build me a realistic next-month budget with exact ₹ caps per category.">🎯 Next month budget</button>
+        </div>
+
+        <div id="aiChatThread" class="ai-chat-thread ai-chat-thread-tab"></div>
+
+        <div class="ai-chat-input-row">
+          <input type="text" class="input" id="aiChatInput" placeholder="Ask anything about your spends…" autocomplete="off" style="flex:1;" />
+          <button class="btn btn-primary" id="runAiAuditBtn" type="button">Send</button>
+        </div>
+      </div>
+    </section>
+
     <!-- RULES & MEMORY TAB -->
     <section class="tab-panel" id="tab-rules">
       <div class="setup-subnav">
@@ -505,78 +578,13 @@
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;">
         <h3 style="margin:0;">💡 Insights & Highlights</h3>
         <div style="display:flex;gap:6px;align-items:center;">
-          <button class="btn btn-sm btn-primary" id="openAiAuditBtn" type="button">✨ AI Audit</button>
+          <button class="btn btn-sm btn-primary" id="openAiAuditBtn" type="button">✨ AI Coach</button>
           <button class="btn btn-sm" id="insightsCloseBtn">✕</button>
         </div>
       </div>
       <div class="highlight-grid" id="highlightGrid" style="margin-bottom:14px;"></div>
       <div class="rec-list" id="recList"></div>
       <div id="insightsExtraStats" style="margin-top:14px;font-size:12px;color:var(--muted);border-top:1px solid var(--border);padding-top:10px;"></div>
-    </div>
-  </div>
-
-  <!-- AI SPEND & WASTE CHAT MODAL -->
-  <div class="modal-backdrop" id="aiAuditModal">
-    <div class="modal ai-chat-modal">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;">
-        <div>
-          <h3 style="margin:0;">✨ AI Spend Coach</h3>
-          <div style="font-size:11.5px;color:var(--muted);">Period: <strong id="aiAuditPeriodLbl">Selected Period</strong> • Anonymized</div>
-        </div>
-        <div style="display:flex;gap:6px;align-items:center;">
-          <button class="btn btn-sm" id="aiNewChatBtn" type="button" title="Clear conversation">New Chat</button>
-          <button class="btn btn-sm" id="aiAuditCloseBtn" type="button">✕</button>
-        </div>
-      </div>
-
-      <details id="aiSettingsDetails" class="ai-settings-box">
-        <summary>⚙️ API Key, Model & Life-Events Context</summary>
-        <div style="margin-top:10px;">
-          <div class="form-row">
-            <label>Life Events / Context Note (saved locally)</label>
-            <textarea class="input" id="aiContextInput" rows="2" placeholder="e.g. Last year included my wedding & house renovation — separate one-offs from normal monthly habits."></textarea>
-          </div>
-          <div class="grid-2" style="margin-bottom:0;">
-            <div class="form-row">
-              <label>One-Off Threshold (₹)</label>
-              <input type="number" class="input" id="aiOutlierInput" min="0" step="1000" value="25000" placeholder="25000" />
-            </div>
-            <div class="form-row">
-              <label>Gemini Model</label>
-              <select id="aiModelSelect">
-                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Recommended)</option>
-                <option value="gemini-3.5-flash">Gemini 3.5 Flash (Balanced)</option>
-                <option value="gemini-3.5-pro">Gemini 3.5 Pro (Deepest)</option>
-              </select>
-            </div>
-          </div>
-          <div class="form-row">
-            <label style="display:flex;justify-content:space-between;align-items:center;">
-              <span>Gemini API Key (device-only)</span>
-              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="font-size:11px;color:var(--accent);">Get key ↗</a>
-            </label>
-            <div style="display:flex;gap:6px;">
-              <input type="password" class="input" id="aiApiKeyInput" placeholder="AIza..." autocomplete="off" style="flex:1;" />
-              <button class="btn btn-sm" id="aiClearKeyBtn" type="button">Clear</button>
-            </div>
-          </div>
-          <button class="btn btn-sm" id="copyAiPromptBtn" type="button" style="width:100%;">📋 Copy Anonymized Summary Prompt (Zero-Cloud)</button>
-        </div>
-      </details>
-
-      <div class="ai-quick-prompts" id="aiQuickPrompts">
-        <button class="chip" type="button" data-ai-q="Where am I wasting the most money? Give exact ₹ numbers and realistic monthly savings.">💸 Money leaks</button>
-        <button class="chip" type="button" data-ai-q="Separate my normal recurring monthly lifestyle spend from my one-off major spends and tell me my true monthly baseline.">💍 Baseline vs one-offs</button>
-        <button class="chip" type="button" data-ai-q="Audit my Online Food, Dining, and Groceries (including Swiggy/Instamart items). What habits should I change?">🍔 Food & Instamart</button>
-        <button class="chip" type="button" data-ai-q="Build me a realistic next-month budget with exact ₹ caps per category.">🎯 Next month budget</button>
-      </div>
-
-      <div id="aiChatThread" class="ai-chat-thread"></div>
-
-      <div class="ai-chat-input-row">
-        <input type="text" class="input" id="aiChatInput" placeholder="Ask anything about your spends…" autocomplete="off" style="flex:1;" />
-        <button class="btn btn-primary" id="runAiAuditBtn" type="button">Send</button>
-      </div>
     </div>
   </div>
 
@@ -777,13 +785,16 @@
     <button class="bnav-btn" data-tab="wallets">
       <span class="bnav-ico">💳</span><span>Wallets</span>
     </button>
+    <button class="bnav-btn" data-tab="ai">
+      <span class="bnav-ico">✨</span><span>AI</span>
+    </button>
     <button class="bnav-btn" data-tab="import" data-group="setup">
       <span class="bnav-ico">⚙️</span><span>Setup</span>
     </button>
   </nav>
 
-  <script src="engine.js?v=43"></script>
-  <script src="app.js?v=43"></script>
+  <script src="engine.js?v=44"></script>
+  <script src="app.js?v=44"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});

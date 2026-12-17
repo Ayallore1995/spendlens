@@ -101,7 +101,7 @@ let lastAnalytics = null;
 let lastScoped = [];
 let activeTab = 'overview';
 let navHistory = [];
-let dirtyTabs = new Set(['overview', 'breakdown', 'transactions', 'wallets', 'rules']);
+let dirtyTabs = new Set(['overview', 'breakdown', 'transactions', 'wallets', 'ai', 'rules']);
 let txRenderLimit = 50;
 let merchantRenderLimit = 40;
 let hasInitializedPeriod = false;
@@ -668,7 +668,7 @@ function renderAll() {
   txRenderLimit = 50;
   merchantRenderLimit = 40;
   document.getElementById('txCountBadge').textContent = lastScoped.length ? `(${lastScoped.length})` : '';
-  dirtyTabs = new Set(['overview', 'breakdown', 'transactions', 'wallets', 'rules']);
+  dirtyTabs = new Set(['overview', 'breakdown', 'transactions', 'wallets', 'ai', 'rules']);
   renderActiveTabIfDirty();
 }
 
@@ -679,6 +679,7 @@ function renderActiveTabIfDirty() {
   else if (activeTab === 'breakdown') renderBreakdown(lastAnalytics);
   else if (activeTab === 'transactions') renderTransactions(lastScoped);
   else if (activeTab === 'wallets') renderWallets(lastAnalytics);
+  else if (activeTab === 'ai') renderAiTab();
   else if (activeTab === 'rules') renderRulesAndMemory();
 }
 
@@ -2350,13 +2351,14 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast('Transactions cleared.');
   });
 
-  // AI Spend Coach Chat Modal
+  // AI Spend Coach Tab
   document.getElementById('openAiAuditBtn')?.addEventListener('click', () => {
     closeInsights();
-    openAiAuditModal();
+    switchTab('ai');
   });
-  document.getElementById('aiAuditCloseBtn')?.addEventListener('click', () => {
-    document.getElementById('aiAuditModal').classList.remove('open');
+  document.getElementById('aiScopeSelect')?.addEventListener('change', (e) => {
+    localStorage.setItem('spendlens_ai_scope', e.target.value);
+    renderAiTab();
   });
   document.getElementById('aiNewChatBtn')?.addEventListener('click', () => {
     aiChatHistory = [];
@@ -2397,11 +2399,37 @@ function sanitizeLabelForAi(str) {
     .trim();
 }
 
+function getAiScopedTransactions() {
+  const scope = document.getElementById('aiScopeSelect')?.value || localStorage.getItem('spendlens_ai_scope') || 'LAST_12M';
+  const all = state.transactions || [];
+  const now = new Date();
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  if (scope === 'CURRENT') {
+    const lbl = document.getElementById('periodLabel')?.textContent || 'Selected Period';
+    return { txs: lastScoped || [], label: lbl };
+  }
+  if (scope === 'ALL') {
+    return { txs: all, label: 'All Time' };
+  }
+  if (scope === 'THIS_FY') {
+    const fyStartY = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+    const from = `${fyStartY}-04-01`;
+    return { txs: all.filter(t => t.date >= from), label: `FY ${fyStartY}–${String(fyStartY + 1).slice(2)}` };
+  }
+  const monthsBack = scope === 'LAST_3M' ? 3 : scope === 'LAST_6M' ? 6 : 12;
+  const start = new Date(now.getFullYear(), now.getMonth() - monthsBack, now.getDate());
+  const from = iso(start);
+  const label = scope === 'LAST_3M' ? 'Last 3 Months' : scope === 'LAST_6M' ? 'Last 6 Months' : 'Last 12 Months';
+  return { txs: all.filter(t => t.date >= from), label };
+}
+
 function renderAiChatThread(isThinking = false) {
   const el = document.getElementById('aiChatThread');
   if (!el) return;
+  const { label } = getAiScopedTransactions();
   if (!aiChatHistory.length && !isThinking) {
-    el.innerHTML = `<div class="ai-msg ai-msg-model">Hi! I have your anonymized spend summary for <strong>${escapeHtml(document.getElementById('periodLabel')?.textContent || 'Selected Period')}</strong> ready. Tap a quick prompt above or ask me anything about your spending!</div>`;
+    el.innerHTML = `<div class="ai-msg ai-msg-model">Hi! I have your anonymized spend summary for <strong>${escapeHtml(label)}</strong> ready. Tap a quick prompt above or ask me anything about your spending!</div>`;
     return;
   }
   el.innerHTML = aiChatHistory.map(m => `
@@ -2412,37 +2440,51 @@ function renderAiChatThread(isThinking = false) {
   el.scrollTop = el.scrollHeight;
 }
 
-function openAiAuditModal() {
-  const periodLbl = document.getElementById('periodLabel')?.textContent || 'Selected Period';
-  document.getElementById('aiAuditPeriodLbl').textContent = periodLbl;
+function renderAiTab() {
+  const scopeSel = document.getElementById('aiScopeSelect');
+  const savedScope = localStorage.getItem('spendlens_ai_scope');
+  if (scopeSel && savedScope && [...scopeSel.options].some(o => o.value === savedScope)) {
+    scopeSel.value = savedScope;
+  }
+  const { txs, label } = getAiScopedTransactions();
+  const spendCount = txs.filter(t => !t.duplicateOf && t.countsAsSpend).length;
+  const infoEl = document.getElementById('aiScopeInfo');
+  if (infoEl) infoEl.textContent = `Analyzing: ${label} (${spendCount} spends) • Anonymized`;
+
   const savedKey = localStorage.getItem('spendlens_gemini_key') || '';
-  document.getElementById('aiApiKeyInput').value = savedKey;
-  document.getElementById('aiContextInput').value = localStorage.getItem('spendlens_ai_context') || '';
-  document.getElementById('aiOutlierInput').value = localStorage.getItem('spendlens_ai_outlier') || '25000';
+  const keyEl = document.getElementById('aiApiKeyInput');
+  if (keyEl && !keyEl.value) keyEl.value = savedKey;
+  const ctxEl = document.getElementById('aiContextInput');
+  if (ctxEl && !ctxEl.value) ctxEl.value = localStorage.getItem('spendlens_ai_context') || '';
+  const outEl = document.getElementById('aiOutlierInput');
+  if (outEl && !outEl.dataset.init) {
+    outEl.value = localStorage.getItem('spendlens_ai_outlier') || '25000';
+    outEl.dataset.init = '1';
+  }
   const savedModel = localStorage.getItem('spendlens_ai_model');
   const modelSel = document.getElementById('aiModelSelect');
-  if (savedModel && [...modelSel.options].some(o => o.value === savedModel)) {
-    modelSel.value = savedModel;
-  } else {
-    modelSel.value = 'gemini-3.5-flash-lite';
+  if (modelSel) {
+    modelSel.value = (savedModel && [...modelSel.options].some(o => o.value === savedModel))
+      ? savedModel
+      : 'gemini-3.5-flash-lite';
   }
-  // Auto-open settings only if no API key saved yet; otherwise keep chat spacious!
   const detailsEl = document.getElementById('aiSettingsDetails');
-  if (detailsEl) detailsEl.open = !savedKey;
-
+  if (detailsEl && !detailsEl.dataset.init) {
+    detailsEl.open = !savedKey;
+    detailsEl.dataset.init = '1';
+  }
   renderAiChatThread(false);
-  document.getElementById('aiAuditModal').classList.add('open');
 }
 
 function buildAiAuditPrompt() {
   const fmt = SpendEngine.fmtINR;
-  const periodLbl = document.getElementById('periodLabel')?.textContent || 'Selected Period';
+  const { txs: aiScoped, label: periodLbl } = getAiScopedTransactions();
   const contextNote = (document.getElementById('aiContextInput')?.value || '').trim();
   const outlierThreshold = Math.max(parseFloat(document.getElementById('aiOutlierInput')?.value) || 0, 0);
 
-  const active = (lastScoped || []).filter(t => !t.duplicateOf);
+  const active = (aiScoped || []).filter(t => !t.duplicateOf);
   const spends = active.filter(t => t.countsAsSpend);
-  const a = lastAnalytics || SpendEngine.computeAnalytics(lastScoped, state.wallets);
+  const a = SpendEngine.computeAnalytics(aiScoped, state.wallets);
 
   const recurringSpends = outlierThreshold > 0 ? spends.filter(t => t.amount <= outlierThreshold) : spends;
   const oneOffSpends = outlierThreshold > 0 ? spends.filter(t => t.amount > outlierThreshold) : [];
