@@ -45,10 +45,11 @@ function loadState() {
       const parsed = JSON.parse(saved);
       state.ownerName = parsed.ownerName || '';
       state.rawTransactions = parsed.rawTransactions || [];
-      // Remove deprecated merged rules if present and auto-merge new built-in rules
+      // Refresh built-in rules to latest patterns while preserving all user-created custom rules
+      const builtinById = new Map(SpendEngine.DEFAULT_RULES.map(r => [r.id, r]));
       const savedRules = (parsed.rules && parsed.rules.length ? parsed.rules : [...SpendEngine.DEFAULT_RULES])
         .filter(r => r.id !== 'r_food' && r.id !== 'r_travel')
-        .map(r => r.id === 'r_fastag' && r.category === 'TRAVEL' ? { ...r, category: 'CAB / AUTO / COMMUTE' } : r);
+        .map(r => builtinById.has(r.id) ? builtinById.get(r.id) : r);
       const savedIds = new Set(savedRules.map(r => r.id));
       const newBuiltins = SpendEngine.DEFAULT_RULES.filter(r => !savedIds.has(r.id));
       state.rules = [...newBuiltins, ...savedRules];

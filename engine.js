@@ -27,6 +27,7 @@ const SpendEngine = (() => {
     'HOBBY',
     'SUBSCRIPTIONS',
     'PERSONAL CARE',
+    'CASH / ATM',
     'EDUCATION',
     'GIFTS',
     'UNCATEGORIZED'
@@ -59,21 +60,31 @@ const SpendEngine = (() => {
 
     // Groceries (Instamart, BigBasket, Blinkit, Fresh2Home, Nandini + offline groceries)
     { id: 'r_instamart', name: 'Swiggy Instamart', matchField: 'place', pattern: 'INSTAMART', isRegex: true, actionKind: 'expense', category: 'GROCERIES', priority: 90 },
-    { id: 'r_groceries', name: 'Groceries Merchants', matchField: 'place', pattern: 'BIGBASKET|BB NOW|INNOVATIVE RETAIL|BLINKIT|ZEPTO|FRESH2HOME|FRESHTOHOME|NANDINI|DMART|MILKBASKET|LICIOUS|SUPERMARKET|KIRANA', isRegex: true, actionKind: 'expense', category: 'GROCERIES', priority: 85 },
+    { id: 'r_groceries', name: 'Groceries Merchants', matchField: 'place', pattern: 'BIGBASKET|BB NOW|INNOVATIVE RETAIL|BLINKIT|ZEPTO|FRESH2HOME|FRESHTOHOME|FRESH WORLD|NANDINI|DMART|MILKBASKET|LICIOUS|SUPERMARKET|SUPER MARKET|SPENCERS|MYVEGGYSHOP|KIRANA', isRegex: true, actionKind: 'expense', category: 'GROCERIES', priority: 85 },
 
     // Online Food Delivery (Swiggy delivery, Zomato, etc.)
     { id: 'r_online_food', name: 'Online Food Delivery', matchField: 'place', pattern: 'ZOMATO|SWIGGY|EATCLUB|BOX8|FAASOS|BEHROUZ|MAGICPIN', isRegex: true, actionKind: 'expense', category: 'ONLINE FOOD', priority: 82 },
 
-    // Restaurants, Cafes & Bars (eating out)
-    { id: 'r_dining', name: 'Restaurants & Dining', matchField: 'place', pattern: 'POPEYES|EVERSUB|SUBWAY|STARBUCKS|THIRD WAVE|COFFEE|BAR |PUB|CAFE|RESTAURANT|KITCHEN|BAKERY|DOMINOS|MCDONALDS|KFC|BURGER|PIZZA|BIRYANI|DARSHINI|UDUPI', isRegex: true, actionKind: 'expense', category: 'RESTAURANTS & DINING', priority: 80 },
+    // Restaurants, Cafes, Bakeries & Bars (eating out)
+    { id: 'r_dining', name: 'Restaurants & Dining', matchField: 'place', pattern: 'POPEYES|EVERSUB|SUBWAY|STARBUCKS|THIRD WAVE|COFFEE|CAFFEINE|BAR |BAAR|PUB|CAFE|RESTAURANT|KITCHEN|BAKERY|CAKE MANE|MILKBAR|DOMINOS|JUBILANTFOOD|MCDONALDS|KFC|BURGER|PIZZA|PIZZERIA|BIRYANI|DARSHINI|UDUPI|HALDIRAM|PURANI DILLI|PERCH|HMS HOST|FOODS AND HOSPITA|PANI PURI|HOSPITALITY', isRegex: true, actionKind: 'expense', category: 'RESTAURANTS & DINING', priority: 80 },
 
-    // Tolls & Local Commute (fixes Axio marking FASTag as EXPENSE=No)
-    { id: 'r_fastag', name: 'FASTag & Tolls', matchField: 'place', pattern: 'TOLLPLAZA|TOLL|FASTAG|NHAI', isRegex: true, actionKind: 'expense', category: 'CAB / AUTO / COMMUTE', priority: 88 },
-    { id: 'r_intercity_travel', name: 'Planes, Buses & Trains', matchField: 'place', pattern: 'INDIGO|AIR INDIA|VISTARA|AKASA|SPICEJET|AIRLINES|REDBUS|ABHIBUS|IRCTC|MAKEMYTRIP|GOIBIBO|CLEARTRIP|IXIGO|EASEMYTRIP|YATRA|KSRTC|VRL', isRegex: true, actionKind: 'expense', category: 'PLANE / BUS / TRAIN', priority: 84 },
-    { id: 'r_commute', name: 'Cabs, Autos & Metro', matchField: 'place', pattern: 'UBER|OLA|RAPIDO|NAMMA YATRI|BLUSMART|BMRCL|METRO|PETROL|FUEL|HPCL|BPCL|IOCL', isRegex: true, actionKind: 'expense', category: 'CAB / AUTO / COMMUTE', priority: 80 },
+    // Tolls, Fuel & Local Commute (fixes Axio marking FASTag as EXPENSE=No and Filling stations as UNKNOWN)
+    { id: 'r_fastag', name: 'FASTag & Tolls', matchField: 'place', pattern: 'TOLLPLAZA|TOLL|FASTAG|NHAI|ELECTRONICCITYPHASE', isRegex: true, actionKind: 'expense', category: 'CAB / AUTO / COMMUTE', priority: 88 },
+    { id: 'r_intercity_travel', name: 'Planes, Buses & Trains', matchField: 'place', pattern: 'INDIGO|AIR INDIA|VISTARA|AKASA|SPICEJET|AIRLINES|REDBUS|ABHIBUS|IRCTC|RAILWAY|MAKEMYTRIP|GOIBIBO|CLEARTRIP|IXIGO|EASEMYTRIP|YATRA|KSRTC|VRL', isRegex: true, actionKind: 'expense', category: 'PLANE / BUS / TRAIN', priority: 84 },
+    { id: 'r_commute', name: 'Cabs, Autos, Fuel & Metro', matchField: 'place', pattern: 'UBER|OLA|RAPIDO|NAMMA YATRI|BLUSMART|BMRCL|BMTC|METRO|PETROL|FUEL|FILLING|CNG|SHRESHTHA|HPCL|BPCL|IOCL', isRegex: true, actionKind: 'expense', category: 'CAB / AUTO / COMMUTE', priority: 80 },
 
     // Health
-    { id: 'r_health', name: 'Health & Clinics', matchField: 'place', pattern: 'HEALTH SYS|HOSPITAL|PHARMACY|APOLLO|1MG|PHARMEASY|PRACTO|CLINIC|DIAGNOSTIC', isRegex: true, actionKind: 'expense', category: 'HEALTH', priority: 80 },
+    { id: 'r_health', name: 'Health & Clinics', matchField: 'place', pattern: 'HEALTH SYS|HOSPITAL|PHARMACY|PHARMA|APOLLO|1MG|PHARMEASY|MEDPLUS|NETMEDS|PRACTO|CLINIC|DIAGNOSTIC', isRegex: true, actionKind: 'expense', category: 'HEALTH', priority: 80 },
+
+    // Entertainment
+    { id: 'r_entertainment', name: 'Movies & Entertainment', matchField: 'place', pattern: 'PVR|INOX|BOOKMYSHOW|DISTRICT MOVIE|CINEPOLIS|NETFLIX|SPOTIFY|HOTSTAR|PRIME VIDEO', isRegex: true, actionKind: 'expense', category: 'ENTERTAINMENT', priority: 80 },
+
+    // Personal Care & Home Services
+    { id: 'r_personal_care', name: 'Salons & Personal Care', matchField: 'place', pattern: 'SALON|BARBER|SPA ', isRegex: true, actionKind: 'expense', category: 'PERSONAL CARE', priority: 80 },
+    { id: 'r_home_services', name: 'Home Services', matchField: 'place', pattern: 'URBANCLAP|URBAN COMPANY', isRegex: true, actionKind: 'expense', category: 'HOUSE BILLS', priority: 80 },
+
+    // ATM Cash Withdrawals
+    { id: 'r_atm', name: 'ATM Cash Withdrawal', matchField: 'place', pattern: '^ATM$', isRegex: true, actionKind: 'expense', category: 'CASH / ATM', priority: 80 },
 
     // Bills & Utilities
     { id: 'r_bills', name: 'Telecom & Utilities', matchField: 'place', pattern: 'AIRTEL|JIO|BESCOM|BWSSB|ACT FIBERNET|ELECTRICITY|BROADBAND|GAS BILL|POSTPAID', isRegex: true, actionKind: 'expense', category: 'BILLS & UTILITIES', priority: 80 },
@@ -83,7 +94,7 @@ const SpendEngine = (() => {
     { id: 'r_hsbc_default', name: 'HSBC Card Default (Groceries)', matchField: 'account', pattern: 'HSBC', isRegex: false, actionKind: 'expense', category: 'GROCERIES', priority: 76 },
 
     // Shopping
-    { id: 'r_shopping', name: 'Online & Retail Shopping', matchField: 'place', pattern: 'UNIQLO|NYKAA|FSN ECOMMERCE|MEESHO|MYNTRA|FLIPKART|AJIO|DECATHLON|ZARA|H&M|AMAZON(?! PAY)', isRegex: true, actionKind: 'expense', category: 'SHOPPING', priority: 75 },
+    { id: 'r_shopping', name: 'Online & Retail Shopping', matchField: 'place', pattern: 'UNIQLO|NYKAA|FSN ECOMMERCE|MEESHO|MYNTRA|FLIPKART|AJIO|DECATHLON|ZARA|H&M|AMAZON(?! PAY)|ASSPL|BOOKWORM|BLOSSOM BOOK|BHIMA GOLD|KUSHAL S RETAIL', isRegex: true, actionKind: 'expense', category: 'SHOPPING', priority: 75 },
 
     // Hobby
     { id: 'r_hobby', name: 'Hobby & Specialty', matchField: 'place', pattern: 'FRACTION 9|STEAM|PLAYSTATION|KINDLE', isRegex: true, actionKind: 'expense', category: 'HOBBY', priority: 75 }
@@ -106,6 +117,8 @@ const SpendEngine = (() => {
       'PLANE / BUS / TRAIN': 'PLANE / BUS / TRAIN',
       'TRAVEL': 'CAB / AUTO / COMMUTE',
       'CAB / AUTO / COMMUTE': 'CAB / AUTO / COMMUTE',
+      'CAR': 'CAB / AUTO / COMMUTE',
+      'FUEL': 'CAB / AUTO / COMMUTE',
       'HEALTH': 'HEALTH',
       'HOUSE BILLS': 'HOUSE BILLS',
       'BILLS': 'BILLS & UTILITIES',
@@ -113,10 +126,14 @@ const SpendEngine = (() => {
       'ENTERTAINMENT': 'ENTERTAINMENT',
       'HOBBY': 'HOBBY',
       'UNKNOWN': 'UNCATEGORIZED',
+      'OTHER': 'UNCATEGORIZED',
       'OTHERS': 'UNCATEGORIZED',
+      'MISCELLANEOUS': 'UNCATEGORIZED',
       'SALARY': 'SALARY',
       'CREDIT': 'INCOME / CREDIT',
+      'REWARDS': 'REWARDS',
       'TRANSFER': 'TRANSFER',
+      'ACCOUNT TRANSFER': 'TRANSFER',
       'REFUND': 'REFUND',
       'BILL PAYMENT': 'CC BILL PAYMENT',
       'RECHARGE': 'WALLET TOP-UP'
@@ -687,11 +704,19 @@ const SpendEngine = (() => {
         continue;
       }
 
-      // 1b. Refunds
-      if (tx.drcr === 'CR' && (axioCatUpper === 'REFUND' || /REFUND|REVERSAL/i.test(placeUpper))) {
+      // 1b. Refunds & UPI reversals
+      if (tx.drcr === 'CR' && (axioCatUpper === 'REFUND' || /REFUND|REVERSAL|^REV-UPI/i.test(placeUpper))) {
         tx.kind = 'refund';
         tx.category = 'REFUND';
-        tx.kindReason = 'Merchant refund';
+        tx.kindReason = 'Merchant refund / reversal';
+        continue;
+      }
+
+      // 1b2. FASTag recharge credits (wallet mirror, excluded)
+      if (tx.drcr === 'CR' && /FASTAG RECHARGE/i.test(placeUpper)) {
+        tx.kind = 'transfer';
+        tx.category = 'TRANSFER';
+        tx.kindReason = 'FASTag recharge credit';
         continue;
       }
 
