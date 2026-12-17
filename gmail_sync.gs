@@ -17,6 +17,8 @@ function buildQuery(daysBack, afterDate, beforeDate) {
     '   -from:(mailers OR offers OR marketing OR promo)',
     '   -subject:(OTP OR "One Time Password" OR "Statement" OR "e-Statement" OR "Offer" OR "shipped" OR "delivered" OR "arriving" OR "sale" OR "deals" OR "Loan" OR "Credit Limit"))',
     '  OR',
+    '  (from:(bank.in OR sbicard OR bobcard OR bobfinancial OR hdfcbank OR icicibank OR axisbank OR hsbc) ("Due Date" OR "Total Amount Due") (Statement OR Bill) -from:(mailers OR offers OR marketing))',
+    '  OR',
     '  (from:(swiggy.in OR instamart.in OR zomato.com) (order OR instamart OR delivered OR invoice OR summary OR "Swiggy Money") -subject:(offer OR off OR coupon OR win))',
     ')',
     dateFilter

@@ -1265,6 +1265,77 @@ const SpendEngine = (() => {
     };
   }
 
+  // Parse Credit Card Statement / Bill Due emails (metadata ONLY — never creates a transaction!)
+  function parseCreditCardStatement({ subject = '', from = '', date = '', body = '' }) {
+    const fullText = `${subject}\n${body}`.replace(/\r/g, ' ').replace(/&#8377;|&#x20b9;/gi, '₹');
+    const lower = fullText.toLowerCase();
+    const fromLower = from.toLowerCase();
+
+    if (/(mailers\.|offers\.|marketing\.|promo)/i.test(fromLower)) return null;
+    if (!/(statement|payment due|total amount due|minimum amount due|bill is ready|monthly bill)/i.test(lower)) return null;
+    if (!/(due date|payment due|total amount due|minimum amount due)/i.test(lower)) return null;
+
+    // Identify Bank
+    let bank = '';
+    if (/hdfc/i.test(fromLower) || /hdfc bank/i.test(lower)) bank = 'HDFC';
+    else if (/icici/i.test(fromLower) || /icici bank/i.test(lower)) bank = 'ICICI';
+    else if (/sbi|sbicard/i.test(fromLower) || /sbi card/i.test(lower)) bank = 'SBI';
+    else if (/axis/i.test(fromLower) || /axis bank/i.test(lower)) bank = 'Axis';
+    else if (/bankofbaroda|bobfinancial|bobcard/i.test(fromLower) || /bob card|bobcard/i.test(lower)) bank = 'BOB';
+    else if (/aubank|au\.bank\.in/i.test(fromLower) || /au bank/i.test(lower)) bank = 'AU';
+    else if (/hsbc/i.test(fromLower) || /hsbc/i.test(lower)) bank = 'HSBC';
+    else if (/dcb/i.test(fromLower) || /dcb bank/i.test(lower)) bank = 'DCB';
+    if (!bank) return null;
+
+    // Extract Card last 4 digits
+    const cardMatch = fullText.match(/(?:card|ending(?:\s+in|\s+with)?|xx+|x{2,}|\*{2,})\s*(?:no\.?\s*)?(?:xx+|x+|\*)?(\d{4})/i);
+    if (!cardMatch) return null;
+    const account = `${bank} credit ${cardMatch[1]}`;
+
+    // Parse helper for dates like "02 Jan 2027", "02-Jan-2027", "02/01/2027", "28 Dec, 2026"
+    const parseIndianDate = (str) => {
+      if (!str) return null;
+      const m1 = str.match(/(\d{1,2})[\s\-\/]+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s,\-\/]+(\d{2,4})/i);
+      if (m1) {
+        const months = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+        const yr = m1[3].length === 2 ? 2000 + parseInt(m1[3], 10) : parseInt(m1[3], 10);
+        return new Date(yr, months[m1[2].slice(0, 3).toLowerCase()], parseInt(m1[1], 10));
+      }
+      const m2 = str.match(/(\d{1,2})[\-\/](\d{1,2})[\-\/](\d{2,4})/);
+      if (m2) {
+        const yr = m2[3].length === 2 ? 2000 + parseInt(m2[3], 10) : parseInt(m2[3], 10);
+        return new Date(yr, parseInt(m2[2], 10) - 1, parseInt(m2[1], 10));
+      }
+      return null;
+    };
+
+    const DATE_PAT = '(\\d{1,2}[\\s\\-\\/]+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\\s,\\-\\/]+\\d{2,4}|\\d{1,2}[\\-\\/]\\d{1,2}[\\-\\/]\\d{2,4})';
+    const dueMatch = fullText.match(new RegExp(`(?:payment\\s+due\\s+date|due\\s+date|pay\\s+by|due\\s+on)\\s*[:\\-]?\\s*${DATE_PAT}`, 'i'));
+    const stmtMatch = fullText.match(new RegExp(`(?:statement\\s+date|bill\\s+date|generated\\s+on)\\s*[:\\-]?\\s*${DATE_PAT}`, 'i'));
+
+    const dueDt = dueMatch ? parseIndianDate(dueMatch[1]) : null;
+    let stmtDt = stmtMatch ? parseIndianDate(stmtMatch[1]) : null;
+    if (!stmtDt && date) {
+      const d = new Date(date);
+      if (!isNaN(d.getTime())) stmtDt = d;
+    }
+    if (!dueDt) return null;
+
+    const NUM = '([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)';
+    const CUR = '(?:INR|Rs\\.?|₹)';
+    const totalDueMatch = fullText.match(new RegExp(`(?:total\\s+amount\\s+due|total\\s+due|amount\\s+due|bill\\s+amount)\\s*[:\\-]?\\s*${CUR}?\\s*${NUM}`, 'i'));
+    const totalDue = totalDueMatch ? parseAmount(totalDueMatch[1]) : 0;
+
+    return {
+      account,
+      dueDay: dueDt.getDate(),
+      stmtDay: stmtDt ? stmtDt.getDate() : null,
+      lastDueDate: `${dueDt.getFullYear()}-${String(dueDt.getMonth() + 1).padStart(2, '0')}-${String(dueDt.getDate()).padStart(2, '0')}`,
+      lastStatementDue: totalDue,
+      emailDate: date || new Date().toISOString()
+    };
+  }
+
   return {
     DEFAULT_CATEGORIES,
     DEFAULT_WALLETS,
@@ -1274,6 +1345,7 @@ const SpendEngine = (() => {
     parseAxioCSV,
     parseBankEmail,
     parseSwiggyWebOrder,
+    parseCreditCardStatement,
     classifyAll,
     computeAnalytics,
     fmtINR

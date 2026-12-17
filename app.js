@@ -143,6 +143,24 @@ function formatGmailDate(d) {
   return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function absorbCreditCardStatement(item) {
+  const stmt = SpendEngine.parseCreditCardStatement(item);
+  if (!stmt) return false;
+  const existing = state.creditCards[stmt.account] || {};
+  // Only overwrite with newer statement email (or if not yet set)
+  if (!existing.lastStmtEmailDate || stmt.emailDate >= existing.lastStmtEmailDate) {
+    state.creditCards[stmt.account] = {
+      ...existing,
+      stmtDay: existing.manualDates ? existing.stmtDay : (stmt.stmtDay || existing.stmtDay),
+      dueDay: existing.manualDates ? existing.dueDay : (stmt.dueDay || existing.dueDay),
+      lastStatementDue: stmt.lastStatementDue || existing.lastStatementDue || 0,
+      lastDueDate: stmt.lastDueDate || existing.lastDueDate || '',
+      lastStmtEmailDate: stmt.emailDate
+    };
+  }
+  return true;
+}
+
 async function runLiveGmailSync(silent = false, resume = false) {
   const { url, token, days } = state.syncConfig;
   if (!url || !token) {
@@ -264,7 +282,12 @@ async function runLiveGmailSync(silent = false, resume = false) {
 
         const items = Array.isArray(data.items) ? data.items : [];
         const parsed = [];
+        let stmtUpdated = 0;
         for (const item of items) {
+          if (absorbCreditCardStatement(item)) {
+            stmtUpdated++;
+            continue;
+          }
           const p = SpendEngine.parseBankEmail(item);
           if (p) parsed.push(p);
           else totalIgnored++;
@@ -272,7 +295,7 @@ async function runLiveGmailSync(silent = false, resume = false) {
         const res = mergeRawTransactions(parsed);
         totalAdded += res.added;
         totalSkipped += res.skipped;
-        addSyncLog(`PARSED ${items.length} emails -> +${res.added} new, ${res.skipped} dup, ${items.length - parsed.length} ignored`);
+        addSyncLog(`PARSED ${items.length} emails -> +${res.added} new, ${res.skipped} dup${stmtUpdated ? `, ${stmtUpdated} CC stmts` : ''}, ${items.length - parsed.length - stmtUpdated} ignored`);
 
         // Save progress after every page/chunk!
         state.syncConfig.lastSyncedAt = new Date().toISOString();
@@ -1010,6 +1033,8 @@ function computeCreditCardSummaries(scopedTx) {
       stmtDay: cfg.stmtDay || null,
       dueDay: cfg.dueDay || null,
       limit: cfg.limit || 0,
+      lastStatementDue: cfg.lastStatementDue || 0,
+      lastDueDate: cfg.lastDueDate || '',
       billedSpend: Math.max(billedSpend - refunds, 0),
       paidAmount,
       paidThisPeriod: paidAmount > 0,
@@ -1080,8 +1105,8 @@ function renderWallets(a) {
             <div class="wallet-stat-val" style="color:var(--green);">${fmt(c.paidAmount)}</div>
           </div>
           <div>
-            <div class="wallet-stat-lbl">Bill Date</div>
-            <div class="wallet-stat-val">${c.stmtDay ? ordinal(c.stmtDay) : '—'}</div>
+            <div class="wallet-stat-lbl">${c.lastStatementDue > 0 ? 'Stmt Due' : 'Bill Date'}</div>
+            <div class="wallet-stat-val">${c.lastStatementDue > 0 ? fmt(c.lastStatementDue) : (c.stmtDay ? ordinal(c.stmtDay) : '—')}</div>
           </div>
         </div>
         ${limitBar}
@@ -1313,6 +1338,8 @@ function handleFiles(files) {
                 else ignoredEmails++;
               } else if (item.amount) {
                 parsed.push(item);
+              } else if (absorbCreditCardStatement(item)) {
+                // captured CC statement due date metadata
               } else {
                 const p = SpendEngine.parseBankEmail(item);
                 if (p) parsed.push(p);
@@ -1571,7 +1598,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const stmtDay = parseInt(document.getElementById('cardStmtDayInput').value, 10) || null;
     const dueDay = parseInt(document.getElementById('cardDueDayInput').value, 10) || null;
     const limit = parseFloat(document.getElementById('cardLimitInput').value) || 0;
-    state.creditCards[acct] = { stmtDay, dueDay, limit };
+    state.creditCards[acct] = { ...(state.creditCards[acct] || {}), stmtDay, dueDay, limit, manualDates: true };
     document.getElementById('cardModal').classList.remove('open');
     saveState();
     renderAll();
