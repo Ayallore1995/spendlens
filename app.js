@@ -20,6 +20,8 @@ let editingTxId = null;
 let selectedDrilldownCategory = null;
 let lastAnalytics = null;
 let hasInitializedPeriod = false;
+let pickerYear = String(new Date().getFullYear());
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const CHART_COLORS = ['#6c8cff', '#34d399', '#c084fc', '#fbbf24', '#f87171', '#38bdf8', '#fb923c', '#a3e635', '#f472b6', '#2dd4bf'];
 
 function loadState() {
@@ -278,8 +280,7 @@ function stepMonth(delta) {
   let idx = months.indexOf(sel.value);
   if (idx === -1) idx = months.length - 1;
   const nextIdx = Math.min(Math.max(idx + delta, 0), months.length - 1);
-  sel.value = months[nextIdx];
-  renderAll();
+  setPeriodValue(months[nextIdx]);
 }
 
 function getScopedTransactions() {
@@ -316,38 +317,79 @@ function getScopedTransactions() {
   return state.transactions.filter(t => t.date.startsWith(period));
 }
 
+function formatPeriodLabel(val) {
+  if (val === 'ALL') return 'All Time';
+  if (val === 'LAST_7D') return 'Last 7 Days';
+  if (val === 'LAST_30D') return 'Last 30 Days';
+  if (val === 'LAST_90D') return 'Last 3 Months';
+  if (val === 'THIS_FY') return 'This FY';
+  if (val === 'CUSTOM') {
+    const f = document.getElementById('dateFrom').value || '…';
+    const t = document.getElementById('dateTo').value || '…';
+    return `${f.slice(5)} → ${t.slice(5)}`;
+  }
+  const m = val.match(/^(\d{4})-(\d{2})$/);
+  if (m) return `${MONTH_NAMES[parseInt(m[2], 10) - 1]} ${m[1]}`;
+  return val;
+}
+
+function setPeriodValue(val) {
+  document.getElementById('monthFilter').value = val;
+  document.getElementById('periodLabel').textContent = formatPeriodLabel(val);
+  document.getElementById('periodModal').classList.remove('open');
+  renderAll();
+}
+
+function renderPeriodSheet() {
+  const curVal = document.getElementById('monthFilter').value;
+  const availMonths = new Set(state.transactions.map(t => t.date.slice(0, 7)));
+  const years = [...new Set([...availMonths].map(m => m.slice(0, 4)))].sort().reverse();
+  const curYear = String(new Date().getFullYear());
+  if (!years.length) years.push(curYear);
+  if (!years.includes(pickerYear)) {
+    pickerYear = /^\d{4}-\d{2}$/.test(curVal) && years.includes(curVal.slice(0, 4)) ? curVal.slice(0, 4) : years[0];
+  }
+
+  document.querySelectorAll('#periodPresets .preset-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.val === curVal);
+  });
+
+  document.getElementById('periodYearTabs').innerHTML = years.map(y => `
+    <button class="year-tab ${y === pickerYear ? 'active' : ''}" onclick="selectPickerYear('${y}')">${y}</button>
+  `).join('');
+
+  document.getElementById('periodMonthGrid').innerHTML = MONTH_NAMES.map((name, idx) => {
+    const ym = `${pickerYear}-${String(idx + 1).padStart(2, '0')}`;
+    const hasData = availMonths.has(ym);
+    const isActive = curVal === ym;
+    return `<button class="month-cell ${hasData ? '' : 'empty'} ${isActive ? 'active' : ''}" onclick="setPeriodValue('${ym}')">${name}</button>`;
+  }).join('');
+
+  document.getElementById('sheetDateFrom').value = document.getElementById('dateFrom').value || '';
+  document.getElementById('sheetDateTo').value = document.getElementById('dateTo').value || '';
+}
+
+function selectPickerYear(y) {
+  pickerYear = y;
+  renderPeriodSheet();
+}
+
 function populateMonthFilter() {
   const sel = document.getElementById('monthFilter');
   const prev = sel.value;
   const months = [...new Set(state.transactions.map(t => t.date.slice(0, 7)))].sort().reverse();
   const now = new Date();
   const curMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-
-  const monthOpts = months.map((m, idx) => {
-    const label = m === curMonth ? `${m} (Current Month)` : idx === 0 ? `${m} (Latest)` : m;
-    return `<option value="${m}">${label}</option>`;
-  }).join('');
-
-  sel.innerHTML =
-    `<optgroup label="Months">${monthOpts || `<option value="${curMonth}">${curMonth} (Current Month)</option>`}</optgroup>` +
-    `<optgroup label="Quick Ranges">
-      <option value="LAST_7D">Last 7 Days</option>
-      <option value="LAST_30D">Last 30 Days</option>
-      <option value="LAST_90D">Last 3 Months</option>
-      <option value="THIS_FY">This Financial Year (Apr–Mar)</option>
-      <option value="CUSTOM">Custom Date Range…</option>
-      <option value="ALL">All Time (${months.length} mo)</option>
-    </optgroup>`;
-
   const quickVals = ['LAST_7D', 'LAST_30D', 'LAST_90D', 'THIS_FY', 'CUSTOM', 'ALL'];
+
   if (!hasInitializedPeriod && months.length > 0) {
     sel.value = months.includes(curMonth) ? curMonth : months[0];
     hasInitializedPeriod = true;
-  } else if (months.includes(prev) || quickVals.includes(prev)) {
-    sel.value = prev;
-  } else if (months.length > 0) {
-    sel.value = months.includes(curMonth) ? curMonth : months[0];
+  } else if (!months.includes(prev) && !quickVals.includes(prev)) {
+    sel.value = months.length > 0 ? (months.includes(curMonth) ? curMonth : months[0]) : 'ALL';
   }
+  const lbl = document.getElementById('periodLabel');
+  if (lbl) lbl.textContent = formatPeriodLabel(sel.value);
 }
 
 function renderAll() {
@@ -1089,6 +1131,24 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.getElementById('prevMonthBtn').addEventListener('click', () => stepMonth(-1));
   document.getElementById('nextMonthBtn').addEventListener('click', () => stepMonth(1));
+  document.getElementById('periodPickerBtn').addEventListener('click', () => {
+    renderPeriodSheet();
+    document.getElementById('periodModal').classList.add('open');
+  });
+  document.getElementById('periodCloseBtn').addEventListener('click', () => {
+    document.getElementById('periodModal').classList.remove('open');
+  });
+  document.getElementById('periodModal').addEventListener('click', (e) => {
+    if (e.target.id === 'periodModal') document.getElementById('periodModal').classList.remove('open');
+  });
+  document.querySelectorAll('#periodPresets .preset-btn').forEach(b => {
+    b.addEventListener('click', () => setPeriodValue(b.dataset.val));
+  });
+  document.getElementById('applyCustomRangeBtn').addEventListener('click', () => {
+    document.getElementById('dateFrom').value = document.getElementById('sheetDateFrom').value;
+    document.getElementById('dateTo').value = document.getElementById('sheetDateTo').value;
+    setPeriodValue('CUSTOM');
+  });
 
   // Collapsible filter drawer & quick chips on Transactions
   document.getElementById('toggleFiltersBtn').addEventListener('click', () => {

@@ -468,10 +468,89 @@ tr.excluded-row td { opacity: 0.62; }
   align-items: center;
   gap: 4px;
 }
+.period-pill-btn {
+  min-width: 140px;
+  text-align: center;
+  font-weight: 600;
+  background: var(--surface);
+}
 .btn-icon {
   padding: 7px 9px;
   font-size: 12px;
   line-height: 1;
+}
+
+/* Period Picker Sheet (Year Tabs + 3x4 Month Grid) */
+.period-sheet { max-width: 400px; }
+.period-presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.preset-btn {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.preset-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.year-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  margin-bottom: 10px;
+  padding-bottom: 2px;
+}
+.year-tab {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 5px 14px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--muted);
+  cursor: pointer;
+}
+.year-tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.month-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+  margin-bottom: 14px;
+}
+.month-cell {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px 4px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+.month-cell.empty {
+  opacity: 0.35;
+}
+.month-cell.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.custom-range-box {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
 }
 
 .tx-search-row {
