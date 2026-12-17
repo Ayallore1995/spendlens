@@ -105,6 +105,16 @@ function populateSyncConfigUI() {
     badge.textContent = 'Not configured';
     badge.className = 'kpi-badge badge-muted';
   }
+  const resumeBtn = document.getElementById('resumeSyncBtn');
+  if (resumeBtn) {
+    const ck = state.syncConfig.resumeBefore;
+    if (ck && state.syncConfig.resumeRemainingDays > 0) {
+      resumeBtn.style.display = 'inline-block';
+      resumeBtn.textContent = `▶ Resume from ${ck}`;
+    } else {
+      resumeBtn.style.display = 'none';
+    }
+  }
 }
 
 let syncAbortFlag = false;
@@ -113,7 +123,7 @@ function formatGmailDate(d) {
   return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
 }
 
-async function runLiveGmailSync(silent = false) {
+async function runLiveGmailSync(silent = false, resume = false) {
   const { url, token, days } = state.syncConfig;
   if (!url || !token) {
     switchTab('import');
@@ -126,37 +136,48 @@ async function runLiveGmailSync(silent = false) {
   }
   const btn = document.getElementById('syncGmailBtn');
   const stopBtn = document.getElementById('stopSyncBtn');
+  const resumeBtn = document.getElementById('resumeSyncBtn');
   const progBox = document.getElementById('syncProgressBox');
   const progText = document.getElementById('syncProgressText');
   const progPct = document.getElementById('syncProgressPct');
   const progBar = document.getElementById('syncProgressBar');
 
   const origText = btn.textContent;
-  const totalDays = silent ? Math.min(days || 14, 14) : (days || 14);
+  const totalDays = silent
+    ? Math.min(days || 14, 14)
+    : (resume && state.syncConfig.resumeRemainingDays > 0 ? state.syncConfig.resumeRemainingDays : (days || 14));
   syncAbortFlag = false;
   btn.textContent = '⏳ Syncing...';
   btn.disabled = true;
   if (stopBtn) stopBtn.style.display = totalDays > 35 ? 'inline-block' : 'none';
+  if (resumeBtn) resumeBtn.style.display = 'none';
   if (progBox && !silent) progBox.style.display = 'block';
 
-  // Build 45-day date chunks (newest -> oldest) for long multi-year backfills
+  // Build 30-day date chunks (newest -> oldest), starting from resume checkpoint if resuming!
   const chunks = [];
   const now = new Date();
-  if (totalDays <= 35) {
-    chunks.push({ label: `Last ${totalDays} days`, params: { days: totalDays } });
+  if (totalDays <= 35 && !resume) {
+    chunks.push({ label: `Last ${totalDays} days`, params: { days: totalDays }, remainingAfter: 0, startStr: '' });
   } else {
     const CHUNK_DAYS = 30;
-    let cursorEnd = new Date(now.getTime() + 86400000); // tomorrow (exclusive)
+    let cursorEnd = (resume && state.syncConfig.resumeBefore)
+      ? new Date(state.syncConfig.resumeBefore.replace(/\//g, '-') + 'T00:00:00')
+      : new Date(now.getTime() + 86400000);
+    if (isNaN(cursorEnd.getTime())) cursorEnd = new Date(now.getTime() + 86400000);
     let remaining = totalDays;
     while (remaining > 0) {
       const span = Math.min(CHUNK_DAYS, remaining);
       const cursorStart = new Date(cursorEnd.getTime() - span * 86400000);
+      const startStr = formatGmailDate(cursorStart);
+      const endStr = formatGmailDate(cursorEnd);
+      remaining -= span;
       chunks.push({
-        label: `${formatGmailDate(cursorStart)} → ${formatGmailDate(cursorEnd)}`,
-        params: { after: formatGmailDate(cursorStart), before: formatGmailDate(cursorEnd) }
+        label: `${startStr} → ${endStr}`,
+        params: { after: startStr, before: endStr },
+        startStr,
+        remainingAfter: remaining
       });
       cursorEnd = cursorStart;
-      remaining -= span;
     }
   }
 
@@ -188,20 +209,20 @@ async function runLiveGmailSync(silent = false) {
         if (pageToken) q.set('pageToken', pageToken);
         const sep = url.includes('?') ? '&' : '?';
 
-        // Auto-retry up to 3 times with backoff on transient network / Gmail quota blips
+        // Gentle auto-retry up to 4 times with 10s / 20s / 30s cooldown on Gmail quota or network blips
         let data = null;
-        for (let attempt = 1; attempt <= 3; attempt++) {
+        for (let attempt = 1; attempt <= 4; attempt++) {
           try {
             const resp = await fetch(`${url.trim()}${sep}${q.toString()}`);
             data = await resp.json();
-            if (data.error && /quota|rate|limit/i.test(data.error) && attempt < 3) {
+            if (data.error && /quota|rate|limit/i.test(data.error) && attempt < 4) {
               throw new Error(data.error);
             }
             break;
           } catch (fetchErr) {
-            if (attempt === 3 || syncAbortFlag) throw fetchErr;
-            const waitSec = attempt * 6;
-            if (progText) progText.textContent = `Cooling down (${waitSec}s) before retry ${attempt + 1}/3 on chunk ${cIdx + 1}/${chunks.length}…`;
+            if (attempt === 4 || syncAbortFlag) throw fetchErr;
+            const waitSec = attempt * 10;
+            if (progText) progText.textContent = `Gmail cooldown (${waitSec}s) — retry ${attempt + 1}/4 on chunk ${cIdx + 1}/${chunks.length}…`;
             await new Promise(r => setTimeout(r, waitSec * 1000));
           }
         }
@@ -218,34 +239,46 @@ async function runLiveGmailSync(silent = false) {
         totalAdded += res.added;
         totalSkipped += res.skipped;
 
-        // Save progress after every page/chunk so nothing is lost if paused!
+        // Save progress after every page/chunk!
         state.syncConfig.lastSyncedAt = new Date().toISOString();
         saveState();
         if (res.added > 0) reclassifyAndRender();
 
         pageToken = data.nextPageToken || '';
-        // Cooldown between chunks to stay comfortably inside Gmail API per-minute quota
         if (pageToken || cIdx < chunks.length - 1) {
-          await new Promise(r => setTimeout(r, 2500));
+          await new Promise(r => setTimeout(r, 3500));
         }
       } while (pageToken && pageNum < 10);
+
+      // Save resume checkpoint once this 30-day chunk completes!
+      if (!syncAbortFlag && chunks.length > 1) {
+        if (chunk.remainingAfter > 0) {
+          state.syncConfig.resumeBefore = chunk.startStr;
+          state.syncConfig.resumeRemainingDays = chunk.remainingAfter;
+        } else {
+          state.syncConfig.resumeBefore = '';
+          state.syncConfig.resumeRemainingDays = 0;
+        }
+        saveState();
+      }
     }
 
-    if (progPct) progPct.textContent = syncAbortFlag ? 'Stopped' : '100%';
+    if (progPct) progPct.textContent = syncAbortFlag ? 'Paused' : '100%';
     if (progBar) progBar.style.width = syncAbortFlag ? progBar.style.width : '100%';
     if (progText) progText.textContent = syncAbortFlag
-      ? `Stopped early • Saved +${totalAdded} new transactions`
+      ? `Paused • Saved +${totalAdded} new (tap Resume Sync anytime)`
       : `Complete! +${totalAdded} new • ${totalSkipped} already in app`;
 
     populateSyncConfigUI();
     reclassifyAndRender();
 
     if (!silent || totalAdded > 0) {
-      showToast(`${syncAbortFlag ? 'Sync stopped' : 'Gmail Synced'}! +${totalAdded} new • ${totalSkipped} already in app${totalIgnored ? ` • ${totalIgnored} ignored` : ''}`);
+      showToast(`${syncAbortFlag ? 'Sync paused' : 'Gmail Synced'}! +${totalAdded} new • ${totalSkipped} already in app${totalIgnored ? ` • ${totalIgnored} ignored` : ''}`);
     }
   } catch (err) {
-    showToast(`Sync failed: ${err.message}`);
-    if (progText) progText.textContent = `Error: ${err.message} (saved +${totalAdded} new before error)`;
+    populateSyncConfigUI();
+    showToast(`Sync paused (${err.message}) — tap Resume Sync to continue!`);
+    if (progText) progText.textContent = `Paused on error: ${err.message} (saved +${totalAdded} new — tap ▶ Resume Sync)`;
   } finally {
     try { if (wakeLock) await wakeLock.release(); } catch {}
     btn.textContent = origText;
@@ -1215,19 +1248,22 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  document.getElementById('syncGmailBtn').addEventListener('click', () => runLiveGmailSync(false));
+  document.getElementById('syncGmailBtn').addEventListener('click', () => runLiveGmailSync(false, false));
+  document.getElementById('resumeSyncBtn').addEventListener('click', () => runLiveGmailSync(false, true));
   document.getElementById('stopSyncBtn').addEventListener('click', () => {
     syncAbortFlag = true;
-    showToast('Stopping after current chunk…');
+    showToast('Pausing after current chunk…');
   });
   document.getElementById('saveAndSyncBtn').addEventListener('click', () => {
     state.syncConfig.url = document.getElementById('syncUrlInput').value.trim();
     state.syncConfig.token = document.getElementById('syncTokenInput').value.trim();
     state.syncConfig.days = parseInt(document.getElementById('syncDaysSelect').value, 10) || 14;
     state.syncConfig.autoSync = document.getElementById('autoSyncOnOpen').checked;
+    state.syncConfig.resumeBefore = '';
+    state.syncConfig.resumeRemainingDays = 0;
     saveState();
     populateSyncConfigUI();
-    runLiveGmailSync(false);
+    runLiveGmailSync(false, false);
   });
   document.getElementById('quickImportBtn').addEventListener('click', () => switchTab('import'));
   document.getElementById('monthFilter').addEventListener('change', renderAll);
