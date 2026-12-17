@@ -1397,7 +1397,7 @@ function handleFiles(files) {
           const res = mergeRawTransactions(transactions);
           importedCount += res.added;
           skippedDups += res.skipped;
-        } else if (file.name.toLowerCase().endsWith('.json')) {
+        } else if (file.name.toLowerCase().endsWith('.json') || file.name.toLowerCase().endsWith('.txt')) {
           const data = JSON.parse(text);
           if (data.rawTransactions) {
             state.ownerName = data.ownerName || state.ownerName;
@@ -1760,7 +1760,7 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast(`Added ${SpendEngine.fmtINR(tx.amount)} (${tx.place}) from email!`);
   });
 
-  // Backup (strips secret sync token; uses Android Web Share / clipboard fallback for APK WebView!)
+  // Backup (strips secret sync token; uses text/plain for Android Web Share to prevent 0-byte files!)
   document.getElementById('exportBackupBtn').addEventListener('click', async () => {
     const safeBackup = {
       ownerName: state.ownerName,
@@ -1772,25 +1772,31 @@ document.addEventListener('DOMContentLoaded', () => {
       hiddenCards: state.hiddenCards
     };
     const jsonStr = JSON.stringify(safeBackup, null, 2);
+    const kb = Math.max(1, Math.round(jsonStr.length / 1024));
     const fileName = `spendlens_backup_${new Date().toISOString().slice(0, 10)}.json`;
 
-    // 1. Mobile / Android APK: try native Share Sheet with file
+    if (state.rawTransactions.length === 0) {
+      showToast('0 transactions in this app instance — nothing to export here!');
+      return;
+    }
+
+    // 1. Mobile / Android: share with text/plain MIME (Android WebView writes 0 bytes for application/json!)
     try {
-      const file = new File([jsonStr], fileName, { type: 'application/json' });
+      const file = new File([jsonStr], fileName, { type: 'text/plain' });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ title: 'SpendLens Backup', files: [file] });
-        showToast('Backup shared!');
+        showToast(`Sharing ${state.rawTransactions.length} txns (${kb} KB)…`);
+        await navigator.share({ title: 'SpendLens Backup', text: `SpendLens backup (${state.rawTransactions.length} txns)`, files: [file] });
         return;
       }
     } catch (e) {
       if (e && e.name === 'AbortError') return;
     }
 
-    // 2. Mobile WebView fallback (when blob download isn't supported): share text or copy to clipboard
+    // 2. Fallback for WebView without file share: copy JSON directly to clipboard
     if (/Android|iPhone|iPad/i.test(navigator.userAgent) && window.Capacitor) {
       try {
         await navigator.clipboard.writeText(jsonStr);
-        showToast('Backup JSON copied to clipboard! Paste into Notes/Drive to save.');
+        showToast(`Copied ${state.rawTransactions.length} txns (${kb} KB) to clipboard!`);
         return;
       } catch {}
     }
@@ -1803,7 +1809,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    showToast('Backup downloaded!');
+    showToast(`Downloaded ${state.rawTransactions.length} txns (${kb} KB)!`);
   });
 
   document.getElementById('reclassifyAllBtn').addEventListener('click', () => {
