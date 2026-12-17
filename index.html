@@ -237,15 +237,17 @@
     <!-- WALLETS & GIFT CARDS TAB -->
     <section class="tab-panel" id="tab-wallets">
       <div class="card tight-card" style="margin-bottom:12px;">
-        <div class="section-title" style="margin-bottom:6px;">
-          <span>💳 Credit Cards & Due Dates</span>
+        <div class="section-title" style="margin-bottom:8px;">
+          <span>💳 Credit Cards</span>
           <button class="btn btn-sm btn-primary" id="addCardBtn">+ Add Card</button>
         </div>
-        <p style="font-size:12.5px;color:var(--muted);">
-          Tracks total billed spend on each credit card (including gift card loads you owe the bank) and reminds you before due dates.
-        </p>
+        <div class="cc-mode-pills" id="ccModePills">
+          <button class="cc-pill active" data-cc-mode="cycle">Billing Cycle</button>
+          <button class="cc-pill" data-cc-mode="milestones">🎯 Milestones</button>
+          <button class="cc-pill" data-cc-mode="all_time">All Time</button>
+        </div>
       </div>
-      <div class="wallet-grid" id="creditCardsGrid" style="margin-bottom:20px;"></div>
+      <div class="cc-list" id="creditCardsGrid" style="margin-bottom:20px;"></div>
 
       <div class="card tight-card" style="margin-bottom:12px;">
         <div class="section-title" style="margin-bottom:6px;">
@@ -503,27 +505,68 @@
     </div>
   </div>
 
-  <!-- CREDIT CARD DUE DATE MODAL -->
+  <!-- CREDIT CARD DUE DATE & MILESTONE MODAL -->
   <div class="modal-backdrop" id="cardModal">
-    <div class="modal">
+    <div class="modal" style="max-height:88vh;overflow-y:auto;">
       <h3 id="cardModalTitle">Credit Card Settings</h3>
       <div class="form-row">
-        <label>Card Name / Account Match (e.g. HDFC credit 6621)</label>
+        <label>Card Account Match (e.g. HDFC credit 6621)</label>
         <input type="text" class="input" id="cardAccountInput" placeholder="e.g. HDFC credit 6621" />
+      </div>
+      <div class="form-row">
+        <label>Card Nickname (shown on card)</label>
+        <input type="text" class="input" id="cardNicknameInput" placeholder="e.g. Regalia Gold, Live+, Cashback SBI" />
       </div>
       <div class="grid-2" style="margin-bottom:0;">
         <div class="form-row">
-          <label>Statement Day (1–31)</label>
-          <input type="number" class="input" id="cardStmtDayInput" min="1" max="31" placeholder="e.g. 12" />
+          <label>Bill Gen / Statement Day (1–31)</label>
+          <input type="number" class="input" id="cardStmtDayInput" min="1" max="31" placeholder="Optional, e.g. 12" />
         </div>
         <div class="form-row">
           <label>Payment Due Day (1–31)</label>
           <input type="number" class="input" id="cardDueDayInput" min="1" max="31" placeholder="e.g. 2" />
         </div>
       </div>
-      <div class="form-row">
-        <label>Monthly Spend Alert Limit (₹, optional)</label>
-        <input type="number" class="input" id="cardLimitInput" min="0" placeholder="e.g. 50000" />
+      <div style="border-top:1px solid var(--border);margin:10px 0 12px;padding-top:10px;">
+        <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:8px;">🎯 Spend-Based Milestone / Fee Waiver (optional)</div>
+        <div class="grid-2" style="margin-bottom:0;">
+          <div class="form-row">
+            <label>Target Spend (₹)</label>
+            <input type="number" class="input" id="cardMilestoneTargetInput" min="0" placeholder="e.g. 400000" />
+          </div>
+          <div class="form-row">
+            <label>Milestone Period</label>
+            <select id="cardMilestonePeriodInput">
+              <option value="annual_card">Annual (Card Year)</option>
+              <option value="annual_fy">Annual (Apr–Mar FY)</option>
+              <option value="quarterly">Quarterly</option>
+              <option value="monthly">Monthly / Cycle</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-2" style="margin-bottom:0;">
+          <div class="form-row">
+            <label>Card Renewal Month</label>
+            <select id="cardAnnivMonthInput">
+              <option value="1">January</option>
+              <option value="2">February</option>
+              <option value="3">March</option>
+              <option value="4">April</option>
+              <option value="5">May</option>
+              <option value="6">June</option>
+              <option value="7">July</option>
+              <option value="8">August</option>
+              <option value="9">September</option>
+              <option value="10">October</option>
+              <option value="11">November</option>
+              <option value="12">December</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>Monthly Budget Cap (₹)</label>
+            <input type="number" class="input" id="cardLimitInput" min="0" placeholder="Optional, e.g. 50000" />
+          </div>
+        </div>
       </div>
       <div class="modal-actions">
         <button class="btn btn-danger" id="cardDeleteBtn" style="margin-right:auto;display:none;">Hide Card</button>

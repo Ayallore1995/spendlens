@@ -19,6 +19,7 @@ let state = {
 };
 
 let editingCardKey = null;
+let ccViewMode = localStorage.getItem('spendlens_cc_mode') || 'cycle';
 
 let editingTxId = null;
 let selectedDrilldownCategory = null;
@@ -568,7 +569,7 @@ function renderOverview(scoped, a) {
       bannerBox.style.display = 'block';
       bannerBox.innerHTML = `
         <div class="due-banner ${urgent ? 'urgent' : ''}" onclick="switchTab('wallets')">
-          <span><strong>⏰ ${escapeHtml(top.account)}</strong> bill due <strong>${whenTxt}</strong> (${fmt(top.billedSpend)} billed)${dueSoon.length > 1 ? ` +${dueSoon.length - 1} more` : ''}</span>
+          <span><strong>⏰ ${escapeHtml(top.hasNickname ? top.nickname : top.account)}</strong> bill due <strong>${whenTxt}</strong> (${fmt(top.billedSpend)} billed)${dueSoon.length > 1 ? ` +${dueSoon.length - 1} more` : ''}</span>
           <span style="font-weight:700;white-space:nowrap;">View →</span>
         </div>
       `;
@@ -1038,6 +1039,94 @@ function isRealCreditCardAccount(acct) {
   return /\b\d{4}\b/.test(acct);
 }
 
+function getCardBrandMeta(account) {
+  const s = (account || '').toUpperCase();
+  const last4 = account?.match(/(\d{4})\s*$/)?.[1] || '••••';
+  if (s.includes('HDFC')) return { bank: 'HDFC Bank', last4, color: '#2563eb', grad: 'linear-gradient(135deg,#2563eb,#1d4ed8)' };
+  if (s.includes('ICICI')) return { bank: 'ICICI Bank', last4, color: '#f59e0b', grad: 'linear-gradient(135deg,#f59e0b,#d97706)' };
+  if (s.includes('BOB')) return { bank: 'BOBCARD', last4, color: '#10b981', grad: 'linear-gradient(135deg,#10b981,#059669)' };
+  if (s.includes('HSBC')) return { bank: 'HSBC India', last4, color: '#ef4444', grad: 'linear-gradient(135deg,#f43f5e,#dc2626)' };
+  if (s.includes('SBI')) return { bank: 'SBI Card', last4, color: '#3b82f6', grad: 'linear-gradient(135deg,#3b82f6,#1e40af)' };
+  if (s.includes('AXIS')) return { bank: 'Axis Bank', last4, color: '#db2777', grad: 'linear-gradient(135deg,#db2777,#9d174d)' };
+  if (s.includes('IDFC')) return { bank: 'IDFC FIRST Bank', last4, color: '#8b5cf6', grad: 'linear-gradient(135deg,#8b5cf6,#6d28d9)' };
+  if (s.includes('AU')) return { bank: 'AU Bank', last4, color: '#a855f7', grad: 'linear-gradient(135deg,#a855f7,#7e22ce)' };
+  if (s.includes('DCB')) return { bank: 'DCB Bank', last4, color: '#06b6d4', grad: 'linear-gradient(135deg,#06b6d4,#0e7490)' };
+  if (s.includes('AMEX')) return { bank: 'American Express', last4, color: '#0ea5e9', grad: 'linear-gradient(135deg,#0ea5e9,#0369a1)' };
+  const bankWord = (account || 'Credit Card').replace(/\bcredit\b/i, '').replace(/\d{4}\s*$/, '').trim() || 'Credit Card';
+  return { bank: bankWord, last4, color: '#6c8cff', grad: 'linear-gradient(135deg,#6c8cff,#4f46e5)' };
+}
+
+function toIsoDate(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function shortDateLabel(d) {
+  return `${d.getDate()} ${MONTH_NAMES[d.getMonth()]}`;
+}
+
+function getBillingCycleRange(stmtDay) {
+  if (!stmtDay || stmtDay < 1 || stmtDay > 31) return null;
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const todayDay = now.getDate();
+  let start, end;
+  if (todayDay > stmtDay) {
+    start = new Date(y, m, stmtDay + 1);
+    const lastNext = new Date(y, m + 2, 0).getDate();
+    end = new Date(y, m + 1, Math.min(stmtDay, lastNext));
+  } else {
+    const lastPrev = new Date(y, m, 0).getDate();
+    start = new Date(y, m - 1, Math.min(stmtDay, lastPrev) + 1);
+    const lastCur = new Date(y, m + 1, 0).getDate();
+    end = new Date(y, m, Math.min(stmtDay, lastCur));
+  }
+  return { from: toIsoDate(start), to: toIsoDate(end), label: `${shortDateLabel(start)} – ${shortDateLabel(end)}` };
+}
+
+function getMilestoneRange(period, annivMonth = 1, stmtDay = null) {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth(); // 0-indexed
+  if (period === 'monthly') {
+    const cyc = getBillingCycleRange(stmtDay);
+    if (cyc) return { ...cyc, shortTag: 'Cycle' };
+    const s = new Date(y, m, 1);
+    const e = new Date(y, m + 1, 0);
+    return { from: toIsoDate(s), to: toIsoDate(e), label: `${MONTH_NAMES[m]} ${y}`, shortTag: 'Monthly' };
+  }
+  if (period === 'quarterly') {
+    const qStartM = Math.floor(m / 3) * 3;
+    const s = new Date(y, qStartM, 1);
+    const e = new Date(y, qStartM + 3, 0);
+    return { from: toIsoDate(s), to: toIsoDate(e), label: `Q${Math.floor(m / 3) + 1} ${y}`, shortTag: 'Quarterly' };
+  }
+  if (period === 'annual_fy') {
+    const fyStartY = m >= 3 ? y : y - 1;
+    const s = new Date(fyStartY, 3, 1);
+    const e = new Date(fyStartY + 1, 2, 31);
+    return { from: toIsoDate(s), to: toIsoDate(e), label: `FY ${fyStartY}–${String(fyStartY + 1).slice(2)}`, shortTag: 'FY Annual' };
+  }
+  // annual_card (default): 12 months starting on 1st of anniversary month
+  const startM = Math.max(0, Math.min(11, (parseInt(annivMonth, 10) || 1) - 1));
+  const startY = m >= startM ? y : y - 1;
+  const s = new Date(startY, startM, 1);
+  const e = new Date(startY + 1, startM, 0);
+  return { from: toIsoDate(s), to: toIsoDate(e), label: `${MONTH_NAMES[startM]} ${startY} – ${MONTH_NAMES[e.getMonth()]} ${e.getFullYear()}`, shortTag: 'Annual' };
+}
+
+function filterByCard(last4OrAcct) {
+  document.getElementById('searchInput').value = last4OrAcct;
+  document.getElementById('kindFilter').value = 'ALL';
+  document.getElementById('categoryFilter').value = 'ALL';
+  document.getElementById('bankFilter').value = 'ALL';
+  switchTab('transactions');
+  renderTransactions(getScopedTransactions());
+}
+
 function computeCreditCardSummaries(scopedTx) {
   const hiddenSet = new Set(state.hiddenCards || []);
   const byLast4 = new Map();
@@ -1054,48 +1143,96 @@ function computeCreditCardSummaries(scopedTx) {
     if (!byLast4.has(last4)) byLast4.set(last4, k);
   }
 
+  const activeAll = (state.transactions || []).filter(t => !t.duplicateOf);
   const activeScoped = (scopedTx || []).filter(t => !t.duplicateOf);
+
+  const sumNetBilled = (txList) => {
+    const dr = txList.filter(t => t.drcr === 'DR' && t.kind !== 'verification').reduce((s, t) => s + t.amount, 0);
+    const ref = txList.filter(t => t.kind === 'refund').reduce((s, t) => s + t.amount, 0);
+    return Math.max(dr - ref, 0);
+  };
+
   return [...byLast4.entries()].map(([last4, account]) => {
     const { cfg } = findCardConfig(account);
-    const cardTx = activeScoped.filter(t => t.account === account || (isRealCreditCardAccount(t.account) && (t.account || '').endsWith(last4)));
-    // Billed spend includes all real DR charges (including wallet top-ups/GyFTR you owe the bank!) minus refunds
-    const billedSpend = cardTx
-      .filter(t => t.drcr === 'DR' && t.kind !== 'verification')
-      .reduce((s, t) => s + t.amount, 0);
-    const refunds = cardTx
-      .filter(t => t.kind === 'refund')
-      .reduce((s, t) => s + t.amount, 0);
-    const paidAmount = cardTx
+    const brand = getCardBrandMeta(account);
+    const matchesCard = (t) => t.account === account || (isRealCreditCardAccount(t.account) && (t.account || '').endsWith(last4));
+
+    const allCardTx = activeAll.filter(matchesCard);
+    const scopedCardTx = activeScoped.filter(matchesCard);
+
+    // Billing cycle spend: if Statement Day is configured, compute exact open cycle spend!
+    const cycleRange = getBillingCycleRange(cfg.stmtDay);
+    const cycleTx = cycleRange
+      ? allCardTx.filter(t => t.date >= cycleRange.from && t.date <= cycleRange.to)
+      : scopedCardTx;
+
+    const billedSpend = sumNetBilled(cycleTx);
+    const paidAmount = cycleTx
       .filter(t => t.drcr === 'CR' && t.kind === 'cc_bill')
       .reduce((s, t) => s + t.amount, 0);
-    const txCount = cardTx.filter(t => t.drcr === 'DR' && t.kind !== 'verification').length;
+    const txCount = cycleTx.filter(t => t.drcr === 'DR' && t.kind !== 'verification').length;
+
+    // All-time spend + distinct billing months (statement count)
+    const allTimeSpend = sumNetBilled(allCardTx);
+    const stmtMonths = new Set(
+      allCardTx.filter(t => t.drcr === 'DR' && t.kind !== 'verification' && t.date).map(t => t.date.slice(0, 7))
+    );
+
+    // Spend-based milestone progress
+    const milestonePeriod = cfg.milestonePeriod || 'annual_card';
+    const annivMonth = cfg.anniversaryMonth || 1;
+    const msRange = getMilestoneRange(milestonePeriod, annivMonth, cfg.stmtDay);
+    const msTx = allCardTx.filter(t => t.date >= msRange.from && t.date <= msRange.to);
+    const milestoneSpend = sumNetBilled(msTx);
+    const milestoneTarget = cfg.milestoneTarget || 0;
+    const milestonePct = milestoneTarget > 0 ? Math.min((milestoneSpend / milestoneTarget) * 100, 100) : 0;
+    const milestoneRemaining = milestoneTarget > 0 ? Math.max(milestoneTarget - milestoneSpend, 0) : 0;
+
     const daysUntilDue = daysUntilDayOfMonth(cfg.dueDay);
     return {
       account,
+      nickname: cfg.nickname || brand.bank + ' Card',
+      hasNickname: !!cfg.nickname,
+      brand,
+      last4,
       stmtDay: cfg.stmtDay || null,
       dueDay: cfg.dueDay || null,
       limit: cfg.limit || 0,
       lastStatementDue: cfg.lastStatementDue || 0,
       lastDueDate: cfg.lastDueDate || '',
-      billedSpend: Math.max(billedSpend - refunds, 0),
+      cycleLabel: cycleRange ? cycleRange.label : (document.getElementById('periodPickerLabel')?.textContent || 'Selected Period'),
+      billedSpend,
+      allTimeSpend,
+      stmtCount: stmtMonths.size,
+      milestoneSpend,
+      milestoneTarget,
+      milestonePeriod,
+      milestoneLabel: msRange.label,
+      milestoneShortTag: msRange.shortTag,
+      milestonePct,
+      milestoneRemaining,
       paidAmount,
       paidThisPeriod: paidAmount > 0,
       txCount,
       daysUntilDue
     };
-  }).sort((a, b) => (a.daysUntilDue ?? 999) - (b.daysUntilDue ?? 999) || b.billedSpend - a.billedSpend);
+  });
 }
 
 function openCardModal(accountKey = '') {
   editingCardKey = accountKey || null;
-  const cfg = (accountKey && state.creditCards[accountKey]) || {};
-  document.getElementById('cardModalTitle').textContent = accountKey ? `Edit ${accountKey}` : 'Add Credit Card';
+  const { cfg } = accountKey ? findCardConfig(accountKey) : { cfg: {} };
+  document.getElementById('cardModalTitle').textContent = accountKey ? `Edit ${cfg.nickname || accountKey}` : 'Add Credit Card';
   const acctInput = document.getElementById('cardAccountInput');
   acctInput.value = accountKey || '';
   acctInput.readOnly = !!accountKey;
+  document.getElementById('cardNicknameInput').value = cfg.nickname || '';
   document.getElementById('cardStmtDayInput').value = cfg.stmtDay || '';
   document.getElementById('cardDueDayInput').value = cfg.dueDay || '';
   document.getElementById('cardLimitInput').value = cfg.limit || '';
+  document.getElementById('cardMilestoneTargetInput').value = cfg.milestoneTarget || '';
+  document.getElementById('cardMilestonePeriodInput').value = cfg.milestonePeriod || 'annual_card';
+  document.getElementById('cardAnnivMonthInput').value = String(cfg.anniversaryMonth || 1);
   document.getElementById('cardDeleteBtn').style.display = accountKey ? 'inline-block' : 'none';
   document.getElementById('cardModal').classList.add('open');
 }
@@ -1141,58 +1278,103 @@ async function scanDeviceBankSms() {
 function renderWallets(a) {
   const fmt = SpendEngine.fmtINR;
 
-  // 1. Render Credit Cards & Due Dates
+  // Sync active pill button
+  document.querySelectorAll('#ccModePills .cc-pill').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.ccMode === ccViewMode);
+  });
+
+  // 1. Render Sleek Spend-Based Credit Cards (Cycle / Milestones / All Time)
   const cards = computeCreditCardSummaries(lastScoped);
+  if (ccViewMode === 'all_time') {
+    cards.sort((x, y) => y.allTimeSpend - x.allTimeSpend);
+  } else if (ccViewMode === 'milestones') {
+    cards.sort((x, y) => (y.milestoneTarget > 0 ? 1 : 0) - (x.milestoneTarget > 0 ? 1 : 0) || y.milestonePct - x.milestonePct || y.milestoneSpend - x.milestoneSpend);
+  } else {
+    cards.sort((x, y) => (x.daysUntilDue ?? 999) - (y.daysUntilDue ?? 999) || y.billedSpend - x.billedSpend);
+  }
+
+  const maxAllTime = Math.max(...cards.map(c => c.allTimeSpend), 1);
+  const maxCycle = Math.max(...cards.map(c => c.billedSpend), 1);
+
   document.getElementById('creditCardsGrid').innerHTML = cards.map(c => {
-    let dueBadge = '<span class="kpi-badge badge-muted">No due date set</span>';
-    if (c.dueDay) {
-      if (c.paidThisPeriod) {
-        dueBadge = `<span class="kpi-badge badge-green">Paid ${fmt(c.paidAmount)} ✓ • Due ${ordinal(c.dueDay)}</span>`;
-      } else if (c.daysUntilDue <= 2) {
-        dueBadge = `<span class="kpi-badge badge-red">Due ${c.daysUntilDue === 0 ? 'TODAY' : c.daysUntilDue === 1 ? 'TOMORROW' : `in ${c.daysUntilDue}d`} (${ordinal(c.dueDay)})</span>`;
-      } else if (c.daysUntilDue <= 5) {
-        dueBadge = `<span class="kpi-badge badge-amber">Due in ${c.daysUntilDue}d (${ordinal(c.dueDay)})</span>`;
+    let rightAmt = fmt(c.billedSpend);
+    let rightMeta = `${c.txCount} txn${c.txCount === 1 ? '' : 's'}`;
+    let barPct = Math.max((c.billedSpend / maxCycle) * 100, c.billedSpend > 0 ? 3 : 0);
+    let barColor = c.brand.color;
+    let footLeft = '';
+
+    if (ccViewMode === 'all_time') {
+      rightAmt = fmt(c.allTimeSpend);
+      rightMeta = `${c.stmtCount} stmt(s)`;
+      barPct = Math.max((c.allTimeSpend / maxAllTime) * 100, c.allTimeSpend > 0 ? 3 : 0);
+      footLeft = c.dueDay ? `Due ${ordinal(c.dueDay)}${c.stmtDay ? ` • Bill ${ordinal(c.stmtDay)}` : ''}` : 'Tap ⚙️ to set name, dates or milestone';
+    } else if (ccViewMode === 'milestones') {
+      rightAmt = fmt(c.milestoneSpend);
+      if (c.milestoneTarget > 0) {
+        rightMeta = `${Math.round(c.milestonePct)}% of ${fmt(c.milestoneTarget)}`;
+        barPct = Math.max(c.milestonePct, c.milestoneSpend > 0 ? 3 : 0);
+        if (c.milestoneRemaining === 0) {
+          barColor = 'var(--green)';
+          footLeft = `<span style="color:var(--green);font-weight:600;">🎯 Target hit!</span> • ${escapeHtml(c.milestoneLabel)}`;
+        } else {
+          footLeft = `${fmt(c.milestoneRemaining)} left • ${escapeHtml(c.milestoneLabel)}`;
+        }
       } else {
-        dueBadge = `<span class="kpi-badge badge-blue">Due ${ordinal(c.dueDay)} (in ${c.daysUntilDue}d)</span>`;
+        rightMeta = c.milestoneShortTag;
+        barPct = 0;
+        footLeft = 'No target set — tap ⚙️ to add fee-waiver / milestone goal';
+      }
+    } else {
+      // Billing Cycle mode
+      rightAmt = fmt(c.billedSpend);
+      if (c.limit > 0) {
+        barPct = Math.min((c.billedSpend / c.limit) * 100, 100);
+        if (c.billedSpend > c.limit) barColor = 'var(--red)';
+        rightMeta = `${Math.round((c.billedSpend / c.limit) * 100)}% of ${fmt(c.limit)}`;
+      } else {
+        rightMeta = c.stmtDay ? c.cycleLabel : `${c.txCount} txn(s)`;
+      }
+      if (c.dueDay) {
+        if (c.paidThisPeriod) {
+          footLeft = `<span style="color:var(--green);font-weight:600;">Paid ${fmt(c.paidAmount)} ✓</span> • Due ${ordinal(c.dueDay)}`;
+        } else if (c.daysUntilDue <= 2) {
+          footLeft = `<span style="color:var(--red);font-weight:600;">Due ${c.daysUntilDue === 0 ? 'TODAY' : c.daysUntilDue === 1 ? 'TOMORROW' : `in ${c.daysUntilDue}d`} (${ordinal(c.dueDay)})</span>`;
+        } else if (c.daysUntilDue <= 5) {
+          footLeft = `<span style="color:var(--amber);font-weight:600;">Due in ${c.daysUntilDue}d (${ordinal(c.dueDay)})</span>`;
+        } else {
+          footLeft = `Due ${ordinal(c.dueDay)} (in ${c.daysUntilDue}d)${c.lastStatementDue > 0 ? ` • Stmt ${fmt(c.lastStatementDue)}` : ''}`;
+        }
+      } else {
+        footLeft = `${escapeHtml(c.cycleLabel)} • No due date`;
       }
     }
-    const limitBar = c.limit > 0
-      ? `<div style="margin-top:6px;">
-           <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:3px;">
-             <span>Limit: ${fmt(c.limit)}</span>
-             <span>${Math.round((c.billedSpend / c.limit) * 100)}% used</span>
-           </div>
-           <div class="bar-track"><div class="bar-fill" style="width:${Math.min((c.billedSpend / c.limit) * 100, 100)}%;background:${c.billedSpend > c.limit ? 'var(--red)' : 'var(--accent)'};"></div></div>
-         </div>`
-      : '';
 
     return `
-      <div class="card wallet-card">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
-          <div>
-            <strong>${escapeHtml(c.account)}</strong>
-            <div style="margin-top:4px;">${dueBadge}</div>
+      <div class="cc-row" onclick="filterByCard('${escapeJs(c.last4)}')">
+        <div class="cc-row-top">
+          <div class="cc-chip" style="background:${c.brand.grad};"></div>
+          <div class="cc-info">
+            <div class="cc-name">${escapeHtml(c.nickname)}</div>
+            <div class="cc-sub">
+              <span>${escapeHtml(c.brand.bank)}</span>
+              <span>•••• ${escapeHtml(c.last4)}</span>
+            </div>
           </div>
-          <button class="btn btn-sm" onclick="openCardModal('${escapeJs(c.account)}')">${c.dueDay ? 'Edit' : 'Set Due Date'}</button>
-        </div>
-        <div class="wallet-stats">
-          <div>
-            <div class="wallet-stat-lbl">Billed (${c.txCount})</div>
-            <div class="wallet-stat-val" style="color:var(--accent);">${fmt(c.billedSpend)}</div>
-          </div>
-          <div>
-            <div class="wallet-stat-lbl">Paid</div>
-            <div class="wallet-stat-val" style="color:var(--green);">${fmt(c.paidAmount)}</div>
-          </div>
-          <div>
-            <div class="wallet-stat-lbl">${c.lastStatementDue > 0 ? 'Stmt Due' : 'Bill Date'}</div>
-            <div class="wallet-stat-val">${c.lastStatementDue > 0 ? fmt(c.lastStatementDue) : (c.stmtDay ? ordinal(c.stmtDay) : '—')}</div>
+          <div class="cc-right">
+            <div class="cc-amt">${rightAmt}</div>
+            <div class="cc-meta">${escapeHtml(rightMeta)}</div>
           </div>
         </div>
-        ${limitBar}
+        <div class="cc-bar-track">
+          <div class="cc-bar-fill" style="width:${barPct.toFixed(1)}%;background:${barColor};"></div>
+        </div>
+        <div class="cc-row-foot">
+          <span>${footLeft}</span>
+          <button class="cc-edit-btn" onclick="event.stopPropagation(); openCardModal('${escapeJs(c.account)}')">⚙️ ${c.hasNickname || c.dueDay || c.milestoneTarget ? 'Edit' : 'Setup'}</button>
+        </div>
       </div>
     `;
-  }).join('') || '<div class="card" style="color:var(--muted);font-size:13px;">No credit cards detected yet. Tap + Add Card to track due dates.</div>';
+  }).join('') || '<div class="card" style="color:var(--muted);font-size:13px;">No credit cards detected yet. Tap + Add Card to track due dates & milestones.</div>';
 
   // 2. Render Wallets & Gift Cards
   document.getElementById('walletGrid').innerHTML = a.walletLedger.map(w => {
@@ -1677,22 +1859,45 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast('Rule added and applied!');
   });
 
-  // Credit Card Due-Date Modal
+  // Credit Card Mode Switcher (Cycle / Milestones / All Time)
+  document.getElementById('ccModePills')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.cc-pill');
+    if (!btn) return;
+    ccViewMode = btn.dataset.ccMode || 'cycle';
+    localStorage.setItem('spendlens_cc_mode', ccViewMode);
+    if (lastAnalytics) renderWallets(lastAnalytics);
+  });
+
+  // Credit Card Due-Date & Milestone Modal
   document.getElementById('addCardBtn').addEventListener('click', () => openCardModal(''));
   document.getElementById('cardCancelBtn').addEventListener('click', () => document.getElementById('cardModal').classList.remove('open'));
   document.getElementById('cardSaveBtn').addEventListener('click', () => {
     const acct = document.getElementById('cardAccountInput').value.trim();
     if (!acct) return showToast('Enter the credit card name (e.g. HDFC credit 6621).');
+    const nickname = document.getElementById('cardNicknameInput').value.trim();
     const stmtDay = parseInt(document.getElementById('cardStmtDayInput').value, 10) || null;
     const dueDay = parseInt(document.getElementById('cardDueDayInput').value, 10) || null;
     const limit = parseFloat(document.getElementById('cardLimitInput').value) || 0;
-    state.creditCards[acct] = { ...(state.creditCards[acct] || {}), stmtDay, dueDay, limit, manualDates: true };
+    const milestoneTarget = parseFloat(document.getElementById('cardMilestoneTargetInput').value) || 0;
+    const milestonePeriod = document.getElementById('cardMilestonePeriodInput').value || 'annual_card';
+    const anniversaryMonth = parseInt(document.getElementById('cardAnnivMonthInput').value, 10) || 1;
+    state.creditCards[acct] = {
+      ...(state.creditCards[acct] || {}),
+      nickname,
+      stmtDay,
+      dueDay,
+      limit,
+      milestoneTarget,
+      milestonePeriod,
+      anniversaryMonth,
+      manualDates: true
+    };
     const last4 = acct.match(/(\d{4})\s*$/)?.[1];
     if (last4) state.hiddenCards = (state.hiddenCards || []).filter(x => x !== last4);
     document.getElementById('cardModal').classList.remove('open');
     saveState();
     renderAll();
-    showToast(`Saved due date for ${acct}!`);
+    showToast(`Saved settings for ${nickname || acct}!`);
   });
   document.getElementById('cardDeleteBtn').addEventListener('click', () => {
     if (editingCardKey) {

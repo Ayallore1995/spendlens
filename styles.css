@@ -1007,4 +1007,170 @@ body.mobile-view .mob-note {
 }
 body.mobile-view .btn-sm { padding: 6px 12px; font-size: 12.5px; }
 
+/* =========================================================================
+   SLEEK CREDIT CARD SPEND & MILESTONE ROWS
+   ========================================================================= */
+.cc-mode-pills {
+  display: flex;
+  gap: 6px;
+  background: var(--surface-2);
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+
+.cc-pill {
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 7px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.cc-pill.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.cc-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 10px;
+}
+
+body.mobile-view .cc-list {
+  grid-template-columns: 1fr;
+}
+
+.cc-row {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  padding: 13px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.cc-row:hover {
+  border-color: var(--accent);
+}
+
+.cc-row-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.cc-chip {
+  width: 44px;
+  height: 30px;
+  border-radius: 7px;
+  flex-shrink: 0;
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 1px 1px rgba(255,255,255,0.28), 0 2px 6px rgba(0,0,0,0.25);
+}
+
+.cc-chip::after {
+  content: '';
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 10px;
+  height: 7px;
+  border-radius: 2px;
+  background: rgba(255,255,255,0.32);
+}
+
+.cc-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.cc-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cc-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cc-right {
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.cc-amt {
+  font-size: 15.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.cc-meta {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.cc-bar-track {
+  height: 5px;
+  background: var(--surface-2);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.cc-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.3s ease;
+}
+
+.cc-row-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: -4px;
+}
+
+.cc-edit-btn {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cc-edit-btn:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+
 
