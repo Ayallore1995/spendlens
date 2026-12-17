@@ -20,6 +20,7 @@ let state = {
 
 let editingCardKey = null;
 let ccViewMode = localStorage.getItem('spendlens_cc_mode') || 'cycle';
+let ccPeriodOffset = 0; // 0 = current, -1 = previous cycle/year, -2 = 2 ago, etc.
 
 let editingTxId = null;
 let selectedDrilldownCategory = null;
@@ -1067,52 +1068,53 @@ function shortDateLabel(d) {
   return `${d.getDate()} ${MONTH_NAMES[d.getMonth()]}`;
 }
 
-function getBillingCycleRange(stmtDay) {
-  if (!stmtDay || stmtDay < 1 || stmtDay > 31) return null;
+function getBillingCycleRange(stmtDay, offset = 0) {
   const now = new Date();
   const y = now.getFullYear();
   const m = now.getMonth();
-  const todayDay = now.getDate();
-  let start, end;
-  if (todayDay > stmtDay) {
-    start = new Date(y, m, stmtDay + 1);
-    const lastNext = new Date(y, m + 2, 0).getDate();
-    end = new Date(y, m + 1, Math.min(stmtDay, lastNext));
-  } else {
-    const lastPrev = new Date(y, m, 0).getDate();
-    start = new Date(y, m - 1, Math.min(stmtDay, lastPrev) + 1);
-    const lastCur = new Date(y, m + 1, 0).getDate();
-    end = new Date(y, m, Math.min(stmtDay, lastCur));
+  if (!stmtDay || stmtDay < 1 || stmtDay > 31) {
+    if (offset === 0) return null;
+    const s = new Date(y, m + offset, 1);
+    const e = new Date(y, m + offset + 1, 0);
+    return { from: toIsoDate(s), to: toIsoDate(e), label: `${MONTH_NAMES[s.getMonth()]} ${s.getFullYear()}` };
   }
-  return { from: toIsoDate(start), to: toIsoDate(end), label: `${shortDateLabel(start)} – ${shortDateLabel(end)}` };
+  const todayDay = now.getDate();
+  const baseM = (todayDay > stmtDay ? m : m - 1) + offset;
+  const lastStartM = new Date(y, baseM + 1, 0).getDate();
+  const start = new Date(y, baseM, Math.min(stmtDay, lastStartM) + 1);
+  const lastEndM = new Date(y, baseM + 2, 0).getDate();
+  const end = new Date(y, baseM + 1, Math.min(stmtDay, lastEndM));
+  const yrSuffix = end.getFullYear() !== y ? ` '${String(end.getFullYear()).slice(2)}` : '';
+  return { from: toIsoDate(start), to: toIsoDate(end), label: `${shortDateLabel(start)} – ${shortDateLabel(end)}${yrSuffix}` };
 }
 
-function getMilestoneRange(period, annivMonth = 1, stmtDay = null) {
+function getMilestoneRange(period, annivMonth = 1, stmtDay = null, offset = 0) {
   const now = new Date();
   const y = now.getFullYear();
   const m = now.getMonth(); // 0-indexed
   if (period === 'monthly') {
-    const cyc = getBillingCycleRange(stmtDay);
+    const cyc = getBillingCycleRange(stmtDay, offset);
     if (cyc) return { ...cyc, shortTag: 'Cycle' };
-    const s = new Date(y, m, 1);
-    const e = new Date(y, m + 1, 0);
-    return { from: toIsoDate(s), to: toIsoDate(e), label: `${MONTH_NAMES[m]} ${y}`, shortTag: 'Monthly' };
+    const s = new Date(y, m + offset, 1);
+    const e = new Date(y, m + offset + 1, 0);
+    return { from: toIsoDate(s), to: toIsoDate(e), label: `${MONTH_NAMES[s.getMonth()]} ${s.getFullYear()}`, shortTag: 'Monthly' };
   }
   if (period === 'quarterly') {
-    const qStartM = Math.floor(m / 3) * 3;
+    const qStartM = Math.floor(m / 3) * 3 + offset * 3;
     const s = new Date(y, qStartM, 1);
     const e = new Date(y, qStartM + 3, 0);
-    return { from: toIsoDate(s), to: toIsoDate(e), label: `Q${Math.floor(m / 3) + 1} ${y}`, shortTag: 'Quarterly' };
+    const qNum = Math.floor(s.getMonth() / 3) + 1;
+    return { from: toIsoDate(s), to: toIsoDate(e), label: `Q${qNum} ${s.getFullYear()}`, shortTag: 'Quarterly' };
   }
   if (period === 'annual_fy') {
-    const fyStartY = m >= 3 ? y : y - 1;
+    const fyStartY = (m >= 3 ? y : y - 1) + offset;
     const s = new Date(fyStartY, 3, 1);
     const e = new Date(fyStartY + 1, 2, 31);
     return { from: toIsoDate(s), to: toIsoDate(e), label: `FY ${fyStartY}–${String(fyStartY + 1).slice(2)}`, shortTag: 'FY Annual' };
   }
   // annual_card (default): 12 months starting on 1st of anniversary month
   const startM = Math.max(0, Math.min(11, (parseInt(annivMonth, 10) || 1) - 1));
-  const startY = m >= startM ? y : y - 1;
+  const startY = (m >= startM ? y : y - 1) + offset;
   const s = new Date(startY, startM, 1);
   const e = new Date(startY + 1, startM, 0);
   return { from: toIsoDate(s), to: toIsoDate(e), label: `${MONTH_NAMES[startM]} ${startY} – ${MONTH_NAMES[e.getMonth()]} ${e.getFullYear()}`, shortTag: 'Annual' };
@@ -1127,7 +1129,7 @@ function filterByCard(last4OrAcct) {
   renderTransactions(getScopedTransactions());
 }
 
-function computeCreditCardSummaries(scopedTx) {
+function computeCreditCardSummaries(scopedTx, offset = 0) {
   const hiddenSet = new Set(state.hiddenCards || []);
   const byLast4 = new Map();
   // Auto-discover only genuine credit cards with 4-digit suffixes
@@ -1160,8 +1162,8 @@ function computeCreditCardSummaries(scopedTx) {
     const allCardTx = activeAll.filter(matchesCard);
     const scopedCardTx = activeScoped.filter(matchesCard);
 
-    // Billing cycle spend: if Statement Day is configured, compute exact open cycle spend!
-    const cycleRange = getBillingCycleRange(cfg.stmtDay);
+    // Billing cycle spend: if Statement Day is configured, compute exact cycle spend (supports offset = -1, -2...)!
+    const cycleRange = getBillingCycleRange(cfg.stmtDay, offset);
     const cycleTx = cycleRange
       ? allCardTx.filter(t => t.date >= cycleRange.from && t.date <= cycleRange.to)
       : scopedCardTx;
@@ -1181,7 +1183,7 @@ function computeCreditCardSummaries(scopedTx) {
     // Spend-based milestone progress
     const milestonePeriod = cfg.milestonePeriod || 'annual_card';
     const annivMonth = cfg.anniversaryMonth || 1;
-    const msRange = getMilestoneRange(milestonePeriod, annivMonth, cfg.stmtDay);
+    const msRange = getMilestoneRange(milestonePeriod, annivMonth, cfg.stmtDay, offset);
     const msTx = allCardTx.filter(t => t.date >= msRange.from && t.date <= msRange.to);
     const milestoneSpend = sumNetBilled(msTx);
     const milestoneTarget = cfg.milestoneTarget || 0;
@@ -1278,13 +1280,21 @@ async function scanDeviceBankSms() {
 function renderWallets(a) {
   const fmt = SpendEngine.fmtINR;
 
-  // Sync active pill button
+  // Sync active pill button & Prev/Next stepper
   document.querySelectorAll('#ccModePills .cc-pill').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.ccMode === ccViewMode);
   });
+  const stepperEl = document.getElementById('ccStepper');
+  if (stepperEl) {
+    stepperEl.style.display = ccViewMode === 'all_time' ? 'none' : 'flex';
+    const unit = ccViewMode === 'milestones' ? 'Period' : 'Cycle';
+    document.getElementById('ccStepLabel').textContent =
+      ccPeriodOffset === 0 ? `Current ${unit}` : ccPeriodOffset === -1 ? `Previous ${unit}` : `${Math.abs(ccPeriodOffset)} ${unit}s Ago`;
+    document.getElementById('ccNextBtn').disabled = ccPeriodOffset >= 0;
+  }
 
   // 1. Render Sleek Spend-Based Credit Cards (Cycle / Milestones / All Time)
-  const cards = computeCreditCardSummaries(lastScoped);
+  const cards = computeCreditCardSummaries(lastScoped, ccPeriodOffset);
   if (ccViewMode === 'all_time') {
     cards.sort((x, y) => y.allTimeSpend - x.allTimeSpend);
   } else if (ccViewMode === 'milestones') {
@@ -1859,12 +1869,21 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast('Rule added and applied!');
   });
 
-  // Credit Card Mode Switcher (Cycle / Milestones / All Time)
+  // Credit Card Mode Switcher (Cycle / Milestones / All Time) + Prev/Next Stepper
   document.getElementById('ccModePills')?.addEventListener('click', (e) => {
     const btn = e.target.closest('.cc-pill');
     if (!btn) return;
     ccViewMode = btn.dataset.ccMode || 'cycle';
+    ccPeriodOffset = 0;
     localStorage.setItem('spendlens_cc_mode', ccViewMode);
+    if (lastAnalytics) renderWallets(lastAnalytics);
+  });
+  document.getElementById('ccPrevBtn')?.addEventListener('click', () => {
+    ccPeriodOffset -= 1;
+    if (lastAnalytics) renderWallets(lastAnalytics);
+  });
+  document.getElementById('ccNextBtn')?.addEventListener('click', () => {
+    if (ccPeriodOffset < 0) ccPeriodOffset += 1;
     if (lastAnalytics) renderWallets(lastAnalytics);
   });
 
