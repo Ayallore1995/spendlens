@@ -1121,21 +1121,16 @@ function getMilestoneRange(period, annivMonth = 1, stmtDay = null, offset = 0) {
 }
 
 function filterByCard(last4OrAcct, fromDate = '', toDate = '') {
-  if (fromDate && toDate) {
-    const periodEl = document.getElementById('periodFilter');
-    const fromEl = document.getElementById('dateFrom');
-    const toEl = document.getElementById('dateTo');
-    if (periodEl && fromEl && toEl) {
-      periodEl.value = 'CUSTOM';
-      fromEl.value = fromDate;
-      toEl.value = toDate;
-      updatePeriodPickerLabel();
-    }
-  }
   document.getElementById('searchInput').value = last4OrAcct;
   document.getElementById('kindFilter').value = 'ALL';
   document.getElementById('categoryFilter').value = 'ALL';
   document.getElementById('bankFilter').value = 'ALL';
+  if (fromDate && toDate) {
+    document.getElementById('dateFrom').value = fromDate;
+    document.getElementById('dateTo').value = toDate;
+    document.getElementById('monthFilter').value = 'CUSTOM';
+    document.getElementById('periodLabel').textContent = formatPeriodLabel('CUSTOM');
+  }
   switchTab('transactions');
   renderAll();
 }
@@ -1214,7 +1209,7 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
       limit: cfg.limit || 0,
       lastStatementDue: cfg.lastStatementDue || 0,
       lastDueDate: cfg.lastDueDate || '',
-      cycleLabel: cycleRange ? cycleRange.label : (document.getElementById('periodPickerLabel')?.textContent || 'Selected Period'),
+      cycleLabel: cycleRange ? cycleRange.label : (document.getElementById('periodLabel')?.textContent || 'Selected Period'),
       cycleFrom: cycleRange ? cycleRange.from : '',
       cycleTo: cycleRange ? cycleRange.to : '',
       billedSpend,
@@ -1317,7 +1312,7 @@ function renderWallets(a) {
   } else if (ccViewMode === 'milestones') {
     cards.sort((x, y) => (y.milestoneTarget > 0 ? 1 : 0) - (x.milestoneTarget > 0 ? 1 : 0) || y.milestonePct - x.milestonePct || y.milestoneSpend - x.milestoneSpend);
   } else {
-    cards.sort((x, y) => (x.daysUntilDue ?? 999) - (y.daysUntilDue ?? 999) || y.billedSpend - x.billedSpend);
+    cards.sort((x, y) => y.billedSpend - x.billedSpend || (x.daysUntilDue ?? 999) - (y.daysUntilDue ?? 999));
   }
 
   const maxAllTime = Math.max(...cards.map(c => c.allTimeSpend), 1);
