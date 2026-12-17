@@ -15,8 +15,127 @@
   --red-soft: rgba(248, 113, 113, 0.14);
   --purple: #c084fc;
   --purple-soft: rgba(192, 132, 252, 0.14);
+  --nav-bg: rgba(23, 26, 35, 0.96);
   --radius: 12px;
 }
+
+/* Theme 2: Axio Emerald */
+[data-theme="emerald"] {
+  --bg: #0b1311;
+  --surface: #121e1b;
+  --surface-2: #192b26;
+  --border: #233c35;
+  --text: #e9f5f0;
+  --muted: #8fb0a5;
+  --accent: #10b981;
+  --accent-soft: rgba(16, 185, 129, 0.16);
+  --nav-bg: rgba(18, 30, 27, 0.96);
+}
+
+/* Theme 3: AMOLED Pitch Black */
+[data-theme="amoled"] {
+  --bg: #000000;
+  --surface: #0d0f14;
+  --surface-2: #161922;
+  --border: #232734;
+  --text: #f3f6fc;
+  --muted: #8a94a8;
+  --accent: #38bdf8;
+  --accent-soft: rgba(56, 189, 248, 0.16);
+  --nav-bg: rgba(8, 10, 14, 0.98);
+}
+
+/* Theme 4: Warm Obsidian & Gold */
+[data-theme="gold"] {
+  --bg: #12100e;
+  --surface: #1b1814;
+  --surface-2: #26211c;
+  --border: #3a3229;
+  --text: #f5efe6;
+  --muted: #b0a392;
+  --accent: #f59e0b;
+  --accent-soft: rgba(245, 158, 11, 0.16);
+  --nav-bg: rgba(27, 24, 20, 0.96);
+}
+
+/* Theme 5: Clean Daylight (Light) */
+[data-theme="light"] {
+  --bg: #f3f5f9;
+  --surface: #ffffff;
+  --surface-2: #eef1f7;
+  --border: #dce2ee;
+  --text: #111827;
+  --muted: #5b657a;
+  --accent: #4f46e5;
+  --accent-soft: rgba(79, 70, 229, 0.12);
+  --green: #059669;
+  --green-soft: rgba(5, 150, 105, 0.12);
+  --amber: #d97706;
+  --amber-soft: rgba(217, 119, 6, 0.14);
+  --red: #dc2626;
+  --red-soft: rgba(220, 38, 38, 0.12);
+  --purple: #7c3aed;
+  --purple-soft: rgba(124, 58, 237, 0.12);
+  --nav-bg: rgba(255, 255, 255, 0.96);
+}
+
+/* Theme 6: Mint Light */
+[data-theme="mint"] {
+  --bg: #f1f7f5;
+  --surface: #ffffff;
+  --surface-2: #e7f2ee;
+  --border: #cfe2db;
+  --text: #0f241d;
+  --muted: #4f7064;
+  --accent: #059669;
+  --accent-soft: rgba(5, 150, 105, 0.13);
+  --green: #047857;
+  --green-soft: rgba(4, 120, 87, 0.13);
+  --amber: #d97706;
+  --amber-soft: rgba(217, 119, 6, 0.14);
+  --red: #dc2626;
+  --red-soft: rgba(220, 38, 38, 0.12);
+  --purple: #7c3aed;
+  --purple-soft: rgba(124, 58, 237, 0.12);
+  --nav-bg: rgba(255, 255, 255, 0.96);
+}
+
+/* Theme Swatch Picker */
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 8px;
+}
+.theme-swatch {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 2px solid var(--border);
+  background: var(--surface-2);
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  text-align: left;
+}
+.theme-swatch.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.swatch-dots {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.swatch-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(128,128,128,0.35);
+}
+.swatch-dot + .swatch-dot { margin-left: -6px; }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -631,7 +750,7 @@ body.mobile-view .bottom-nav {
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(23, 26, 35, 0.96);
+  background: var(--nav-bg);
   backdrop-filter: blur(12px);
   border-top: 1px solid var(--border);
   padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));

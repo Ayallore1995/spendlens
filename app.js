@@ -1197,10 +1197,45 @@ function initViewMode() {
   });
 }
 
+const THEME_KEY = 'spendlens_theme';
+const THEME_META_COLORS = {
+  indigo: '#0f1117',
+  emerald: '#0b1311',
+  amoled: '#000000',
+  gold: '#12100e',
+  light: '#f3f5f9',
+  mint: '#f1f7f5'
+};
+
+function applyTheme(themeId) {
+  const id = THEME_META_COLORS[themeId] ? themeId : 'indigo';
+  if (id === 'indigo') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', id);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', THEME_META_COLORS[id]);
+  document.querySelectorAll('#themeGrid .theme-swatch').forEach(b => {
+    b.classList.toggle('active', b.dataset.themeId === id);
+  });
+}
+
+function initTheme() {
+  const saved = localStorage.getItem(THEME_KEY) || 'indigo';
+  applyTheme(saved);
+  document.querySelectorAll('#themeGrid .theme-swatch').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.themeId;
+      localStorage.setItem(THEME_KEY, id);
+      applyTheme(id);
+      showToast(`Theme: ${btn.textContent.trim()}`);
+    });
+  });
+}
+
 // =========================================================================
 // Event Wiring
 // =========================================================================
 document.addEventListener('DOMContentLoaded', () => {
+  initTheme();
   initViewMode();
   document.querySelectorAll('.tab-btn, .bnav-btn').forEach(btn => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
