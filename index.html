@@ -60,6 +60,7 @@
       </div>
 
       <div id="overviewContent">
+        <div id="dueBannerBox" style="display:none;margin-bottom:10px;"></div>
         <div class="hero-pair" id="kpiGrid"></div>
 
         <div class="quick-actions-row">
@@ -235,9 +236,20 @@
 
     <!-- WALLETS & GIFT CARDS TAB -->
     <section class="tab-panel" id="tab-wallets">
-      <div class="card" style="margin-bottom:16px;">
-        <div class="section-title">
-          <span>Wallet & Gift Card Ledger</span>
+      <div class="card tight-card" style="margin-bottom:12px;">
+        <div class="section-title" style="margin-bottom:6px;">
+          <span>💳 Credit Cards & Due Dates</span>
+          <button class="btn btn-sm btn-primary" id="addCardBtn">+ Add Card</button>
+        </div>
+        <p style="font-size:12.5px;color:var(--muted);">
+          Tracks total billed spend on each credit card (including gift card loads you owe the bank) and reminds you before due dates.
+        </p>
+      </div>
+      <div class="wallet-grid" id="creditCardsGrid" style="margin-bottom:20px;"></div>
+
+      <div class="card tight-card" style="margin-bottom:12px;">
+        <div class="section-title" style="margin-bottom:6px;">
+          <span>🎁 Wallet & Gift Card Ledger</span>
           <button class="btn btn-sm btn-primary" id="addWalletBtn">+ Add Wallet</button>
         </div>
         <p style="font-size:13px;color:var(--muted);">
@@ -483,6 +495,36 @@
       <div class="highlight-grid" id="highlightGrid" style="margin-bottom:14px;"></div>
       <div class="rec-list" id="recList"></div>
       <div id="insightsExtraStats" style="margin-top:14px;font-size:12px;color:var(--muted);border-top:1px solid var(--border);padding-top:10px;"></div>
+    </div>
+  </div>
+
+  <!-- CREDIT CARD DUE DATE MODAL -->
+  <div class="modal-backdrop" id="cardModal">
+    <div class="modal">
+      <h3 id="cardModalTitle">Credit Card Settings</h3>
+      <div class="form-row">
+        <label>Card Name / Account Match (e.g. HDFC credit 6621)</label>
+        <input type="text" class="input" id="cardAccountInput" placeholder="e.g. HDFC credit 6621" />
+      </div>
+      <div class="grid-2" style="margin-bottom:0;">
+        <div class="form-row">
+          <label>Statement Day (1–31)</label>
+          <input type="number" class="input" id="cardStmtDayInput" min="1" max="31" placeholder="e.g. 12" />
+        </div>
+        <div class="form-row">
+          <label>Payment Due Day (1–31)</label>
+          <input type="number" class="input" id="cardDueDayInput" min="1" max="31" placeholder="e.g. 2" />
+        </div>
+      </div>
+      <div class="form-row">
+        <label>Monthly Spend Alert Limit (₹, optional)</label>
+        <input type="number" class="input" id="cardLimitInput" min="0" placeholder="e.g. 50000" />
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-danger" id="cardDeleteBtn" style="margin-right:auto;display:none;">Remove</button>
+        <button class="btn" id="cardCancelBtn">Cancel</button>
+        <button class="btn btn-primary" id="cardSaveBtn">Save Card</button>
+      </div>
     </div>
   </div>
 

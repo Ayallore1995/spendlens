@@ -791,6 +791,24 @@ body.mobile-view .toast { bottom: 74px; right: 12px; left: 12px; text-align: cen
 .hero-val { font-size: 22px; font-weight: 800; margin-top: 2px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .hero-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
 
+.due-banner {
+  background: var(--amber-soft);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.due-banner.urgent {
+  background: var(--red-soft);
+  border-color: rgba(248, 113, 113, 0.55);
+}
+
 .quick-actions-row {
   display: grid;
   grid-template-columns: 1.3fr 1fr 1fr;

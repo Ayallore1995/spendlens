@@ -13,8 +13,11 @@ let state = {
   rules: [...SpendEngine.DEFAULT_RULES],
   merchantMemory: {},
   wallets: [...SpendEngine.DEFAULT_WALLETS],
+  creditCards: {}, // { "HDFC credit 6621": { stmtDay: 12, dueDay: 2, limit: 50000 } }
   syncConfig: { url: DEFAULT_SYNC_URL, token: '', days: 14, autoSync: false, lastSyncedAt: '' }
 };
+
+let editingCardKey = null;
 
 let editingTxId = null;
 let selectedDrilldownCategory = null;
@@ -60,6 +63,7 @@ function loadState() {
             return w;
           })
         : [...SpendEngine.DEFAULT_WALLETS];
+      state.creditCards = parsed.creditCards || {};
       state.syncConfig = { url: DEFAULT_SYNC_URL, token: '', days: 14, autoSync: false, lastSyncedAt: '', ...(parsed.syncConfig || {}) };
       if (!state.syncConfig.url) state.syncConfig.url = DEFAULT_SYNC_URL;
     }
@@ -81,6 +85,7 @@ function saveState() {
       rules: state.rules,
       merchantMemory: state.merchantMemory,
       wallets: state.wallets,
+      creditCards: state.creditCards,
       syncConfig: state.syncConfig
     }));
   } catch (e) {
@@ -502,6 +507,27 @@ function renderOverview(scoped, a) {
   content.style.display = 'block';
 
   const fmt = SpendEngine.fmtINR;
+
+  // Urgent Credit Card Due-Date Reminder Banner (shows if any card is due within 5 days & unpaid)
+  const ccSummaries = computeCreditCardSummaries(scoped);
+  const dueSoon = ccSummaries.filter(c => c.daysUntilDue !== null && c.daysUntilDue <= 5 && !c.paidThisPeriod);
+  const bannerBox = document.getElementById('dueBannerBox');
+  if (bannerBox) {
+    if (dueSoon.length > 0) {
+      const top = dueSoon[0];
+      const urgent = top.daysUntilDue <= 2;
+      const whenTxt = top.daysUntilDue === 0 ? 'TODAY' : top.daysUntilDue === 1 ? 'TOMORROW' : `in ${top.daysUntilDue} days`;
+      bannerBox.style.display = 'block';
+      bannerBox.innerHTML = `
+        <div class="due-banner ${urgent ? 'urgent' : ''}" onclick="switchTab('wallets')">
+          <span><strong>⏰ ${escapeHtml(top.account)}</strong> bill due <strong>${whenTxt}</strong> (${fmt(top.billedSpend)} billed)${dueSoon.length > 1 ? ` +${dueSoon.length - 1} more` : ''}</span>
+          <span style="font-weight:700;white-space:nowrap;">View →</span>
+        </div>
+      `;
+    } else {
+      bannerBox.style.display = 'none';
+    }
+  }
 
   // Clean Axio-style 2-card Hero: Spent + Earned
   document.getElementById('kpiGrid').innerHTML = `
@@ -932,8 +958,138 @@ function getStatusBadge(t) {
 // =========================================================================
 // Wallets & Gift Cards Tab
 // =========================================================================
+// =========================================================================
+// Credit Cards & Due Dates Helper + Wallets & Family Tab
+// =========================================================================
+function daysUntilDayOfMonth(day) {
+  if (!day || day < 1 || day > 31) return null;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let target = new Date(now.getFullYear(), now.getMonth(), Math.min(day, 28));
+  // Clamp to actual month end if day is 29-31
+  const lastDayThisMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  target = new Date(now.getFullYear(), now.getMonth(), Math.min(day, lastDayThisMonth));
+  if (target < today) {
+    const lastDayNextMonth = new Date(now.getFullYear(), now.getMonth() + 2, 0).getDate();
+    target = new Date(now.getFullYear(), now.getMonth() + 1, Math.min(day, lastDayNextMonth));
+  }
+  return Math.round((target - today) / 86400000);
+}
+
+function ordinal(n) {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+function computeCreditCardSummaries(scopedTx) {
+  const cardSet = new Set(Object.keys(state.creditCards || {}));
+  // Auto-discover all credit cards across all imported transactions
+  for (const t of state.transactions) {
+    if (/credit/i.test(t.account || '')) cardSet.add(t.account);
+  }
+
+  const activeScoped = (scopedTx || []).filter(t => !t.duplicateOf);
+  return [...cardSet].map(account => {
+    const cfg = (state.creditCards && state.creditCards[account]) || {};
+    const cardTx = activeScoped.filter(t => t.account === account);
+    // Billed spend includes all real DR charges (including wallet top-ups/GyFTR you owe the bank!) minus refunds
+    const billedSpend = cardTx
+      .filter(t => t.drcr === 'DR' && t.kind !== 'verification')
+      .reduce((s, t) => s + t.amount, 0);
+    const refunds = cardTx
+      .filter(t => t.kind === 'refund')
+      .reduce((s, t) => s + t.amount, 0);
+    const paidAmount = cardTx
+      .filter(t => t.drcr === 'CR' && t.kind === 'cc_bill')
+      .reduce((s, t) => s + t.amount, 0);
+    const txCount = cardTx.filter(t => t.drcr === 'DR' && t.kind !== 'verification').length;
+    const daysUntilDue = daysUntilDayOfMonth(cfg.dueDay);
+    return {
+      account,
+      stmtDay: cfg.stmtDay || null,
+      dueDay: cfg.dueDay || null,
+      limit: cfg.limit || 0,
+      billedSpend: Math.max(billedSpend - refunds, 0),
+      paidAmount,
+      paidThisPeriod: paidAmount > 0,
+      txCount,
+      daysUntilDue
+    };
+  }).sort((a, b) => (a.daysUntilDue ?? 999) - (b.daysUntilDue ?? 999) || b.billedSpend - a.billedSpend);
+}
+
+function openCardModal(accountKey = '') {
+  editingCardKey = accountKey || null;
+  const cfg = (accountKey && state.creditCards[accountKey]) || {};
+  document.getElementById('cardModalTitle').textContent = accountKey ? `Edit ${accountKey}` : 'Add Credit Card';
+  const acctInput = document.getElementById('cardAccountInput');
+  acctInput.value = accountKey || '';
+  acctInput.readOnly = !!accountKey;
+  document.getElementById('cardStmtDayInput').value = cfg.stmtDay || '';
+  document.getElementById('cardDueDayInput').value = cfg.dueDay || '';
+  document.getElementById('cardLimitInput').value = cfg.limit || '';
+  document.getElementById('cardDeleteBtn').style.display = (accountKey && state.creditCards[accountKey]) ? 'inline-block' : 'none';
+  document.getElementById('cardModal').classList.add('open');
+}
+
 function renderWallets(a) {
   const fmt = SpendEngine.fmtINR;
+
+  // 1. Render Credit Cards & Due Dates
+  const cards = computeCreditCardSummaries(lastScoped);
+  document.getElementById('creditCardsGrid').innerHTML = cards.map(c => {
+    let dueBadge = '<span class="kpi-badge badge-muted">No due date set</span>';
+    if (c.dueDay) {
+      if (c.paidThisPeriod) {
+        dueBadge = `<span class="kpi-badge badge-green">Paid ${fmt(c.paidAmount)} ✓ • Due ${ordinal(c.dueDay)}</span>`;
+      } else if (c.daysUntilDue <= 2) {
+        dueBadge = `<span class="kpi-badge badge-red">Due ${c.daysUntilDue === 0 ? 'TODAY' : c.daysUntilDue === 1 ? 'TOMORROW' : `in ${c.daysUntilDue}d`} (${ordinal(c.dueDay)})</span>`;
+      } else if (c.daysUntilDue <= 5) {
+        dueBadge = `<span class="kpi-badge badge-amber">Due in ${c.daysUntilDue}d (${ordinal(c.dueDay)})</span>`;
+      } else {
+        dueBadge = `<span class="kpi-badge badge-blue">Due ${ordinal(c.dueDay)} (in ${c.daysUntilDue}d)</span>`;
+      }
+    }
+    const limitBar = c.limit > 0
+      ? `<div style="margin-top:6px;">
+           <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:3px;">
+             <span>Limit: ${fmt(c.limit)}</span>
+             <span>${Math.round((c.billedSpend / c.limit) * 100)}% used</span>
+           </div>
+           <div class="bar-track"><div class="bar-fill" style="width:${Math.min((c.billedSpend / c.limit) * 100, 100)}%;background:${c.billedSpend > c.limit ? 'var(--red)' : 'var(--accent)'};"></div></div>
+         </div>`
+      : '';
+
+    return `
+      <div class="card wallet-card">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+          <div>
+            <strong>${escapeHtml(c.account)}</strong>
+            <div style="margin-top:4px;">${dueBadge}</div>
+          </div>
+          <button class="btn btn-sm" onclick="openCardModal('${escapeJs(c.account)}')">${c.dueDay ? 'Edit' : 'Set Due Date'}</button>
+        </div>
+        <div class="wallet-stats">
+          <div>
+            <div class="wallet-stat-lbl">Billed (${c.txCount})</div>
+            <div class="wallet-stat-val" style="color:var(--accent);">${fmt(c.billedSpend)}</div>
+          </div>
+          <div>
+            <div class="wallet-stat-lbl">Paid</div>
+            <div class="wallet-stat-val" style="color:var(--green);">${fmt(c.paidAmount)}</div>
+          </div>
+          <div>
+            <div class="wallet-stat-lbl">Bill Date</div>
+            <div class="wallet-stat-val">${c.stmtDay ? ordinal(c.stmtDay) : '—'}</div>
+          </div>
+        </div>
+        ${limitBar}
+      </div>
+    `;
+  }).join('') || '<div class="card" style="color:var(--muted);font-size:13px;">No credit cards detected yet. Tap + Add Card to track due dates.</div>';
+
+  // 2. Render Wallets & Gift Cards
   document.getElementById('walletGrid').innerHTML = a.walletLedger.map(w => {
     const cats = Object.entries(w.catBreakdown)
       .sort((x, y) => y[1] - x[1])
@@ -1144,6 +1300,7 @@ function handleFiles(files) {
             state.rules = data.rules || state.rules;
             state.merchantMemory = data.merchantMemory || state.merchantMemory;
             state.wallets = data.wallets || state.wallets;
+            if (data.creditCards) state.creditCards = data.creditCards;
             const res = mergeRawTransactions(data.rawTransactions);
             importedCount += res.added;
             skippedDups += res.skipped;
@@ -1405,6 +1562,31 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast('Rule added and applied!');
   });
 
+  // Credit Card Due-Date Modal
+  document.getElementById('addCardBtn').addEventListener('click', () => openCardModal(''));
+  document.getElementById('cardCancelBtn').addEventListener('click', () => document.getElementById('cardModal').classList.remove('open'));
+  document.getElementById('cardSaveBtn').addEventListener('click', () => {
+    const acct = document.getElementById('cardAccountInput').value.trim();
+    if (!acct) return showToast('Enter the credit card name (e.g. HDFC credit 6621).');
+    const stmtDay = parseInt(document.getElementById('cardStmtDayInput').value, 10) || null;
+    const dueDay = parseInt(document.getElementById('cardDueDayInput').value, 10) || null;
+    const limit = parseFloat(document.getElementById('cardLimitInput').value) || 0;
+    state.creditCards[acct] = { stmtDay, dueDay, limit };
+    document.getElementById('cardModal').classList.remove('open');
+    saveState();
+    renderAll();
+    showToast(`Saved due date for ${acct}!`);
+  });
+  document.getElementById('cardDeleteBtn').addEventListener('click', () => {
+    if (editingCardKey && state.creditCards[editingCardKey]) {
+      delete state.creditCards[editingCardKey];
+      document.getElementById('cardModal').classList.remove('open');
+      saveState();
+      renderAll();
+      showToast(`Removed saved dates for ${editingCardKey}.`);
+    }
+  });
+
   // Add Wallet
   document.getElementById('addWalletBtn').addEventListener('click', () => {
     const name = prompt('Wallet / Gift Card name (e.g. Flipkart Gift Card, Myntra Credit):');
@@ -1474,7 +1656,8 @@ document.addEventListener('DOMContentLoaded', () => {
       rawTransactions: state.rawTransactions,
       rules: state.rules,
       merchantMemory: state.merchantMemory,
-      wallets: state.wallets
+      wallets: state.wallets,
+      creditCards: state.creditCards
     };
     const blob = new Blob([JSON.stringify(safeBackup, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
