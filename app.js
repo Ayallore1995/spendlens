@@ -2350,7 +2350,7 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast('Transactions cleared.');
   });
 
-  // AI Spend & Waste Analyzer Modal
+  // AI Spend Coach Chat Modal
   document.getElementById('openAiAuditBtn')?.addEventListener('click', () => {
     closeInsights();
     openAiAuditModal();
@@ -2358,20 +2358,37 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('aiAuditCloseBtn')?.addEventListener('click', () => {
     document.getElementById('aiAuditModal').classList.remove('open');
   });
+  document.getElementById('aiNewChatBtn')?.addEventListener('click', () => {
+    aiChatHistory = [];
+    localStorage.removeItem('spendlens_ai_chat');
+    renderAiChatThread();
+    showToast('Started a fresh conversation.');
+  });
   document.getElementById('aiClearKeyBtn')?.addEventListener('click', () => {
     localStorage.removeItem('spendlens_gemini_key');
     document.getElementById('aiApiKeyInput').value = '';
     showToast('Removed saved Gemini API key from this device.');
   });
-  document.getElementById('runAiAuditBtn')?.addEventListener('click', runAiAudit);
+  document.getElementById('runAiAuditBtn')?.addEventListener('click', () => sendAiChatMessage());
+  document.getElementById('aiChatInput')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendAiChatMessage(); }
+  });
+  document.getElementById('aiQuickPrompts')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-ai-q]');
+    if (!btn) return;
+    sendAiChatMessage(btn.dataset.aiQ);
+  });
   document.getElementById('copyAiPromptBtn')?.addEventListener('click', copyAiAuditPrompt);
 
   loadState();
 });
 
 // =========================================================================
-// AI Spend & Waste Analyzer (Zero-Cloud Copy Prompt + Opt-in Gemini API)
+// AI Spend Coach — Multi-Turn Chat (Zero-Cloud Copy Prompt + Opt-in Gemini)
 // =========================================================================
+let aiChatHistory = [];
+try { aiChatHistory = JSON.parse(localStorage.getItem('spendlens_ai_chat') || '[]') || []; } catch { aiChatHistory = []; }
+
 function sanitizeLabelForAi(str) {
   return String(str || '')
     .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+/g, '[UPI]')
@@ -2380,10 +2397,26 @@ function sanitizeLabelForAi(str) {
     .trim();
 }
 
+function renderAiChatThread(isThinking = false) {
+  const el = document.getElementById('aiChatThread');
+  if (!el) return;
+  if (!aiChatHistory.length && !isThinking) {
+    el.innerHTML = `<div class="ai-msg ai-msg-model">Hi! I have your anonymized spend summary for <strong>${escapeHtml(document.getElementById('periodLabel')?.textContent || 'Selected Period')}</strong> ready. Tap a quick prompt above or ask me anything about your spending!</div>`;
+    return;
+  }
+  el.innerHTML = aiChatHistory.map(m => `
+    <div class="ai-msg ${m.role === 'user' ? 'ai-msg-user' : 'ai-msg-model'}">
+      ${m.role === 'user' ? escapeHtml(m.text) : renderSafeMarkdown(m.text)}
+    </div>
+  `).join('') + (isThinking ? '<div class="ai-msg ai-msg-model" style="opacity:0.75;">⏳ Thinking…</div>' : '');
+  el.scrollTop = el.scrollHeight;
+}
+
 function openAiAuditModal() {
   const periodLbl = document.getElementById('periodLabel')?.textContent || 'Selected Period';
   document.getElementById('aiAuditPeriodLbl').textContent = periodLbl;
-  document.getElementById('aiApiKeyInput').value = localStorage.getItem('spendlens_gemini_key') || '';
+  const savedKey = localStorage.getItem('spendlens_gemini_key') || '';
+  document.getElementById('aiApiKeyInput').value = savedKey;
   document.getElementById('aiContextInput').value = localStorage.getItem('spendlens_ai_context') || '';
   document.getElementById('aiOutlierInput').value = localStorage.getItem('spendlens_ai_outlier') || '25000';
   const savedModel = localStorage.getItem('spendlens_ai_model');
@@ -2393,16 +2426,11 @@ function openAiAuditModal() {
   } else {
     modelSel.value = 'gemini-3.5-flash-lite';
   }
+  // Auto-open settings only if no API key saved yet; otherwise keep chat spacious!
+  const detailsEl = document.getElementById('aiSettingsDetails');
+  if (detailsEl) detailsEl.open = !savedKey;
 
-  const savedReport = localStorage.getItem('spendlens_ai_last_report');
-  const repEl = document.getElementById('aiAuditReport');
-  if (savedReport) {
-    repEl.innerHTML = renderSafeMarkdown(savedReport);
-    repEl.style.display = 'block';
-  } else {
-    repEl.style.display = 'none';
-  }
-  document.getElementById('aiAuditStatus').style.display = 'none';
+  renderAiChatThread(false);
   document.getElementById('aiAuditModal').classList.add('open');
 }
 
@@ -2575,39 +2603,53 @@ async function copyAiAuditPrompt() {
   }
 }
 
-async function runAiAudit() {
+async function sendAiChatMessage(presetText = '') {
+  const inputEl = document.getElementById('aiChatInput');
+  const userText = (presetText || inputEl?.value || '').trim();
+  if (!userText) return;
+
   const key = (document.getElementById('aiApiKeyInput')?.value || '').trim();
   const model = document.getElementById('aiModelSelect')?.value || 'gemini-3.5-flash-lite';
   const context = (document.getElementById('aiContextInput')?.value || '').trim();
   const outlier = document.getElementById('aiOutlierInput')?.value || '25000';
 
   if (!key) {
-    showToast('Paste your Gemini API key first (or use Copy Prompt).');
+    const det = document.getElementById('aiSettingsDetails');
+    if (det) det.open = true;
+    showToast('Paste your Gemini API key in Settings above (or use Copy Prompt).');
     return;
   }
+
   localStorage.setItem('spendlens_gemini_key', key);
   localStorage.setItem('spendlens_ai_context', context);
   localStorage.setItem('spendlens_ai_outlier', outlier);
   localStorage.setItem('spendlens_ai_model', model);
+  const det = document.getElementById('aiSettingsDetails');
+  if (det) det.open = false;
+
+  if (inputEl && !presetText) inputEl.value = '';
+  aiChatHistory.push({ role: 'user', text: userText });
+  if (aiChatHistory.length > 24) aiChatHistory = aiChatHistory.slice(-24);
+  renderAiChatThread(true);
 
   const btn = document.getElementById('runAiAuditBtn');
-  const statusEl = document.getElementById('aiAuditStatus');
-  const reportEl = document.getElementById('aiAuditReport');
-  const origTxt = btn.textContent;
   btn.disabled = true;
-  btn.textContent = '⏳ Analyzing…';
-  statusEl.style.display = 'block';
-  statusEl.textContent = `Sending anonymized summary to ${model}…`;
+  btn.textContent = '…';
 
   try {
-    const prompt = buildAiAuditPrompt();
+    const systemData = buildAiAuditPrompt().replace(/PLEASE PROVIDE A STRUCTURED AUDIT WITH:[\s\S]*$/, 'Answer the user\'s questions conversationally, concisely, and specifically using exact ₹ numbers from the data above. Use short bullets and bold key numbers.');
+    const contents = aiChatHistory.map(m => ({
+      role: m.role === 'user' ? 'user' : 'model',
+      parts: [{ text: m.text }]
+    }));
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
     const resp = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.4, maxOutputTokens: 2048 }
+        system_instruction: { parts: [{ text: systemData }] },
+        contents,
+        generationConfig: { temperature: 0.4, maxOutputTokens: 1600 }
       })
     });
     const data = await resp.json();
@@ -2617,16 +2659,16 @@ async function runAiAudit() {
     const text = data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('\n').trim();
     if (!text) throw new Error('Empty response from Gemini.');
 
-    localStorage.setItem('spendlens_ai_last_report', text);
-    reportEl.innerHTML = renderSafeMarkdown(text);
-    reportEl.style.display = 'block';
-    statusEl.textContent = `Audit complete (${document.getElementById('periodLabel')?.textContent || 'Selected Period'}) ✓`;
+    aiChatHistory.push({ role: 'model', text });
+    localStorage.setItem('spendlens_ai_chat', JSON.stringify(aiChatHistory));
+    renderAiChatThread(false);
   } catch (err) {
-    statusEl.textContent = `Error: ${err.message || err}`;
-    showToast(`AI Audit failed: ${err.message || err}`);
+    aiChatHistory.push({ role: 'model', text: `**Error:** ${err.message || err}` });
+    renderAiChatThread(false);
+    showToast(`AI error: ${err.message || err}`);
   } finally {
     btn.disabled = false;
-    btn.textContent = origTxt;
+    btn.textContent = 'Send';
   }
 }
 
