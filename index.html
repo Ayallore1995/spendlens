@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" href="icon-192.png" />
   <title>SpendLens — Personal Spend & Wallet Tracker</title>
-  <link rel="stylesheet" href="styles.css?v=40" />
+  <link rel="stylesheet" href="styles.css?v=41" />
 </head>
 <body>
   <div class="app-shell">
@@ -538,9 +538,9 @@
         <div class="form-row">
           <label>Gemini Model</label>
           <select id="aiModelSelect">
-            <option value="gemini-2.5-flash">Gemini 2.5 Flash (Recommended)</option>
-            <option value="gemini-2.0-flash">Gemini 2.0 Flash (Fast)</option>
-            <option value="gemini-2.5-pro">Gemini 2.5 Pro (Deepest)</option>
+            <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Recommended)</option>
+            <option value="gemini-3.5-flash">Gemini 3.5 Flash (Balanced)</option>
+            <option value="gemini-3.5-pro">Gemini 3.5 Pro (Deepest)</option>
           </select>
         </div>
       </div>
@@ -768,8 +768,8 @@
     </button>
   </nav>
 
-  <script src="engine.js?v=40"></script>
-  <script src="app.js?v=40"></script>
+  <script src="engine.js?v=41"></script>
+  <script src="app.js?v=41"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});

@@ -2370,7 +2370,12 @@ function openAiAuditModal() {
   document.getElementById('aiContextInput').value = localStorage.getItem('spendlens_ai_context') || '';
   document.getElementById('aiOutlierInput').value = localStorage.getItem('spendlens_ai_outlier') || '25000';
   const savedModel = localStorage.getItem('spendlens_ai_model');
-  if (savedModel) document.getElementById('aiModelSelect').value = savedModel;
+  const modelSel = document.getElementById('aiModelSelect');
+  if (savedModel && [...modelSel.options].some(o => o.value === savedModel)) {
+    modelSel.value = savedModel;
+  } else {
+    modelSel.value = 'gemini-3.5-flash-lite';
+  }
 
   const savedReport = localStorage.getItem('spendlens_ai_last_report');
   const repEl = document.getElementById('aiAuditReport');
@@ -2555,7 +2560,7 @@ async function copyAiAuditPrompt() {
 
 async function runAiAudit() {
   const key = (document.getElementById('aiApiKeyInput')?.value || '').trim();
-  const model = document.getElementById('aiModelSelect')?.value || 'gemini-2.5-flash';
+  const model = document.getElementById('aiModelSelect')?.value || 'gemini-3.5-flash-lite';
   const context = (document.getElementById('aiContextInput')?.value || '').trim();
   const outlier = document.getElementById('aiOutlierInput')?.value || '25000';
 
