@@ -1405,6 +1405,7 @@ function handleFiles(files) {
             state.merchantMemory = data.merchantMemory || state.merchantMemory;
             state.wallets = data.wallets || state.wallets;
             if (data.creditCards) state.creditCards = data.creditCards;
+            if (Array.isArray(data.hiddenCards)) state.hiddenCards = data.hiddenCards;
             const res = mergeRawTransactions(data.rawTransactions);
             importedCount += res.added;
             skippedDups += res.skipped;
@@ -1786,16 +1787,19 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    // 1. Mobile / Android: share with text/plain MIME (Android WebView writes 0 bytes for application/json!)
-    try {
-      const file = new File([jsonStr], fileName, { type: 'text/plain' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        showToast(`Sharing ${state.rawTransactions.length} txns (${kb} KB)…`);
-        await navigator.share({ title: 'SpendLens Backup', text: `SpendLens backup (${state.rawTransactions.length} txns)`, files: [file] });
-        return;
+    // 1. Mobile / Android only: share with text/plain MIME (Desktop goes straight to clean file download!)
+    const isMobileUA = /Android|iPhone|iPad/i.test(navigator.userAgent);
+    if (isMobileUA) {
+      try {
+        const file = new File([jsonStr], fileName, { type: 'text/plain' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          showToast(`Sharing ${state.rawTransactions.length} txns (${kb} KB)…`);
+          await navigator.share({ title: 'SpendLens Backup', text: `SpendLens backup (${state.rawTransactions.length} txns)`, files: [file] });
+          return;
+        }
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
       }
-    } catch (e) {
-      if (e && e.name === 'AbortError') return;
     }
 
     // 2. Fallback for WebView without file share: copy JSON directly to clipboard
