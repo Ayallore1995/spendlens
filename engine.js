@@ -70,7 +70,7 @@ const SpendEngine = (() => {
     { id: 'r_dining', name: 'Restaurants & Dining', matchField: 'place', pattern: 'POPEYES|EVERSUB|SUBWAY|STARBUCKS|THIRD WAVE|COFFEE|CAFFEINE|BAR |BAAR|PUB|CAFE|RESTAURANT|KITCHEN|BAKERY|CAKE MANE|MILKBAR|DOMINOS|JUBILANTFOOD|MCDONALDS|KFC|BURGER|PIZZA|PIZZERIA|BIRYANI|DARSHINI|UDUPI|HALDIRAM|PURANI DILLI|PERCH|HMS HOST|FOODS AND HOSPITA|PANI PURI|HOSPITALITY', isRegex: true, actionKind: 'expense', category: 'RESTAURANTS & DINING', priority: 80 },
 
     // Tolls, Fuel & Local Commute (fixes Axio marking FASTag as EXPENSE=No and Filling stations as UNKNOWN)
-    { id: 'r_fastag', name: 'FASTag & Tolls', matchField: 'place', pattern: 'TOLLPLAZA|TOLL|FASTAG|NHAI|ELECTRONICCITYPHASE', isRegex: true, actionKind: 'expense', category: 'CAB / AUTO / COMMUTE', priority: 88 },
+    { id: 'r_fastag', name: 'FASTag & Tolls', matchField: 'place', pattern: 'TOLLPLAZA|TOLL|FASTAG|NHAI|IHMCL|NETC|ELECTRONICCITYPHASE', isRegex: true, actionKind: 'expense', category: 'CAB / AUTO / COMMUTE', priority: 88 },
     { id: 'r_intercity_travel', name: 'Planes, Buses & Trains', matchField: 'place', pattern: 'INDIGO|AIR INDIA|VISTARA|AKASA|SPICEJET|AIRLINES|REDBUS|ABHIBUS|IRCTC|RAILWAY|MAKEMYTRIP|GOIBIBO|CLEARTRIP|IXIGO|EASEMYTRIP|YATRA|KSRTC|VRL', isRegex: true, actionKind: 'expense', category: 'PLANE / BUS / TRAIN', priority: 84 },
     { id: 'r_commute', name: 'Cabs, Autos, Fuel & Metro', matchField: 'place', pattern: 'UBER|OLA|RAPIDO|NAMMA YATRI|BLUSMART|BMRCL|BMTC|METRO|PETROL|FUEL|FILLING|CNG|SHRESHTHA|HPCL|BPCL|IOCL', isRegex: true, actionKind: 'expense', category: 'CAB / AUTO / COMMUTE', priority: 80 },
 
@@ -713,6 +713,9 @@ const SpendEngine = (() => {
     }
     if (!place) {
       place = cleanMerchant(subject.slice(0, 42)) || `${bank.toUpperCase()} TXN`;
+    }
+    if (/fastag/i.test(lower) && !/fastag/i.test(place)) {
+      place = /amazon/i.test(fromLower) || /amazon/i.test(place) ? 'AMAZON PAY FASTAG' : `${place} FASTAG`;
     }
 
     // 9. Parse date in local timezone
