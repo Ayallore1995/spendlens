@@ -60,48 +60,31 @@
       </div>
 
       <div id="overviewContent">
-        <div class="kpi-grid" id="kpiGrid"></div>
+        <div class="hero-pair" id="kpiGrid"></div>
 
-        <div class="highlight-grid" id="highlightGrid"></div>
-
-        <div class="card" style="margin-bottom:16px;">
-          <div class="section-title">
-            <span>Actionable Recommendations & Axio Fixes</span>
-            <span class="kpi-badge badge-blue" id="recCountBadge">0 insights</span>
-          </div>
-          <div class="rec-list" id="recList"></div>
+        <div class="quick-actions-row">
+          <button class="qact-btn" id="openInsightsBtn">
+            <span>💡 Insights</span>
+            <span class="kpi-badge badge-blue" id="recCountBadge">0</span>
+          </button>
+          <button class="qact-btn" onclick="switchTab('breakdown')">🍩 Breakdown</button>
+          <button class="qact-btn" onclick="switchTab('wallets')">💳 Wallets</button>
         </div>
 
-        <div class="grid-2">
-          <div class="card">
-            <div class="section-title">
-              <span>Spend by Category</span>
-              <span style="font-size:12px;color:var(--muted);">Click a bar to filter</span>
-            </div>
-            <div class="bar-list" id="categoryBars"></div>
+        <div class="card tight-card" style="margin-bottom:12px;">
+          <div class="section-title" style="margin-bottom:8px;">
+            <span>Recent Transactions</span>
+            <button class="btn btn-sm" onclick="switchTab('transactions')">See all →</button>
           </div>
-
-          <div class="card">
-            <div class="section-title"><span>Spend by Bank / Card / Wallet</span></div>
-            <div class="bar-list" id="bankBars"></div>
-          </div>
+          <div id="recentTxList"></div>
         </div>
 
-        <div class="card">
-          <div class="section-title"><span>Top Merchants</span></div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Merchant</th>
-                  <th>Category</th>
-                  <th>Txns</th>
-                  <th style="text-align:right;">Total Spend</th>
-                </tr>
-              </thead>
-              <tbody id="topMerchantsBody"></tbody>
-            </table>
+        <div class="card tight-card">
+          <div class="section-title" style="margin-bottom:8px;">
+            <span>Top Categories</span>
+            <span style="font-size:11.5px;color:var(--muted);">Tap to filter</span>
           </div>
+          <div class="bar-list" id="categoryBars"></div>
         </div>
       </div>
     </section>
@@ -447,11 +430,25 @@
     </div>
   </div>
 
+  <!-- INSIGHTS SHEET (1-tap away from Home) -->
+  <div class="modal-backdrop" id="insightsModal">
+    <div class="modal" style="max-height:85vh;overflow-y:auto;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h3 style="margin:0;">💡 Insights & Highlights</h3>
+        <button class="btn btn-sm" id="insightsCloseBtn">✕</button>
+      </div>
+      <div class="highlight-grid" id="highlightGrid" style="margin-bottom:14px;"></div>
+      <div class="rec-list" id="recList"></div>
+      <div id="insightsExtraStats" style="margin-top:14px;font-size:12px;color:var(--muted);border-top:1px solid var(--border);padding-top:10px;"></div>
+    </div>
+  </div>
+
   <!-- EDIT TRANSACTION MODAL -->
   <div class="modal-backdrop" id="editModal">
     <div class="modal">
       <h3 id="editModalTitle">Edit Transaction</h3>
-      <p id="editModalSub" style="font-size:12.5px;color:var(--muted);margin-bottom:14px;"></p>
+      <p id="editModalSub" style="font-size:12.5px;color:var(--muted);margin-bottom:6px;"></p>
+      <p id="editModalDetails" style="font-size:12px;color:var(--accent);margin-bottom:12px;display:none;"></p>
 
       <div class="form-row">
         <label>Transaction Type</label>

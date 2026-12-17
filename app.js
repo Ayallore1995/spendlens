@@ -439,64 +439,72 @@ function renderOverview(scoped, a) {
   content.style.display = 'block';
 
   const fmt = SpendEngine.fmtINR;
-  const axioBadge = a.axioRawSpend > 0 && Math.abs(a.axioErrorDelta) >= 100
-    ? `<span class="kpi-badge badge-green">Axio said ${fmt(a.axioRawSpend)} (${a.axioErrorDelta > 0 ? 'fixed +' : 'fixed '}${fmt(Math.abs(a.axioErrorDelta))})</span>`
-    : `<span class="kpi-badge badge-blue">${a.spendCount} real spends</span>`;
 
+  // Clean Axio-style 2-card Hero: Spent + Earned
   document.getElementById('kpiGrid').innerHTML = `
-    <div class="card">
-      <div class="kpi-label">Net Personal Spend</div>
-      <div class="kpi-value">${fmt(a.netPersonalSpend)}</div>
-      <div class="kpi-sub">Gross: ${fmt(a.totalSpend)}${a.totalReimbursements > 0 ? ` • Splitwise/Family back: -${fmt(a.totalReimbursements)}` : ''}</div>
-      ${axioBadge}
+    <div class="hero-card" style="cursor:pointer;" onclick="switchTab('transactions')">
+      <div class="hero-lbl">Spent</div>
+      <div class="hero-val">${fmt(a.netPersonalSpend)}</div>
+      <div class="hero-sub">${a.totalReimbursements > 0 ? `Gross ${fmt(a.totalSpend)} • -${fmt(a.totalReimbursements)} Splitwise` : `${a.spendCount} spends`}</div>
     </div>
-    <div class="card">
-      <div class="kpi-label">Income & Net Savings</div>
-      <div class="kpi-value" style="color:${a.netSavings >= 0 ? 'var(--green)' : 'var(--red)'};">${fmt(a.netSavings)}</div>
-      <div class="kpi-sub">Income: ${fmt(a.totalIncome)}</div>
-    </div>
-    <div class="card">
-      <div class="kpi-label">Sub-₹500 Spends</div>
-      <div class="kpi-value">${fmt(a.sub500Total)}</div>
-      <div class="kpi-sub">${a.sub500Count} transactions below ₹500</div>
-    </div>
-    <div class="card">
-      <div class="kpi-label">Excluded (CC Bills & Transfers)</div>
-      <div class="kpi-value">${fmt(a.totalExcludedCC + a.totalExcludedTransfers)}</div>
-      <div class="kpi-sub">CC Bills: ${fmt(a.totalExcludedCC)} • Transfers: ${fmt(a.totalExcludedTransfers)}</div>
+    <div class="hero-card">
+      <div class="hero-lbl">Earned</div>
+      <div class="hero-val" style="color:var(--green);">${fmt(a.totalIncome)}</div>
+      <div class="hero-sub">Net: <span style="color:${a.netSavings >= 0 ? 'var(--green)' : 'var(--red)'};">${fmt(a.netSavings)}</span></div>
     </div>
   `;
 
-  // Highlights: Where your money goes most
+  // Last 5 Real Transactions right on Home (tight: Merchant, Cost, Category, Date & Time)
+  const recent5 = scoped
+    .filter(t => !t.duplicateOf && (t.countsAsSpend || t.kind === 'reimbursement' || t.kind === 'income'))
+    .sort((x, y) => y.timestamp.localeCompare(x.timestamp))
+    .slice(0, 5);
+
+  document.getElementById('recentTxList').innerHTML = recent5.map(t => `
+    <div class="mini-tx" onclick="openEditModal('${t.id}')">
+      <div class="mini-tx-left">
+        <div class="mini-tx-name">${escapeHtml(t.place)}</div>
+        <div class="mini-tx-meta">
+          <span class="mini-tx-cat">${escapeHtml(t.category)}</span>
+          <span>•</span>
+          <span>${t.date.slice(5)} ${escapeHtml(t.timeDisplay)}</span>
+        </div>
+      </div>
+      <div class="mini-tx-amt ${t.drcr === 'CR' ? 'amt-cr' : ''}">
+        ${t.drcr === 'CR' ? '+' : ''}${fmt(t.amount)}
+      </div>
+    </div>
+  `).join('') || '<p style="color:var(--muted);font-size:12.5px;">No transactions in this period.</p>';
+
+  // Populate Insights Modal (1-tap away!)
   const topCat = a.byCategory[0];
   const topMerch = a.allMerchants[0];
   const freqMerch = a.mostFrequentMerchant;
   const bigTx = a.biggestTx;
   document.getElementById('highlightGrid').innerHTML = `
-    <div class="highlight-card" onclick="${topCat ? `openCategoryInBreakdown('${escapeJs(topCat.category)}')` : ''}">
-      <div class="hl-kicker">Spent Most On (Category)</div>
+    <div class="highlight-card" onclick="closeInsights(); ${topCat ? `openCategoryInBreakdown('${escapeJs(topCat.category)}')` : ''}">
+      <div class="hl-kicker">Top Category</div>
       <div class="hl-main">${topCat ? escapeHtml(topCat.category) : '—'}</div>
       <div class="hl-sub">${topCat ? `${fmt(topCat.amount)} (${topCat.pct.toFixed(1)}%)` : 'No data'}</div>
     </div>
-    <div class="highlight-card" onclick="${topMerch ? `filterByMerchant('${escapeJs(topMerch.merchant)}')` : ''}">
-      <div class="hl-kicker">Top Merchant (By Spend)</div>
+    <div class="highlight-card" onclick="closeInsights(); ${topMerch ? `filterByMerchant('${escapeJs(topMerch.merchant)}')` : ''}">
+      <div class="hl-kicker">Top Merchant</div>
       <div class="hl-main">${topMerch ? escapeHtml(topMerch.merchant) : '—'}</div>
-      <div class="hl-sub">${topMerch ? `${fmt(topMerch.amount)} across ${topMerch.count} txn${topMerch.count > 1 ? 's' : ''}` : 'No data'}</div>
+      <div class="hl-sub">${topMerch ? `${fmt(topMerch.amount)} (${topMerch.count}x)` : 'No data'}</div>
     </div>
-    <div class="highlight-card" onclick="${freqMerch ? `filterByMerchant('${escapeJs(freqMerch.merchant)}')` : ''}">
-      <div class="hl-kicker">Most Frequent Merchant</div>
+    <div class="highlight-card" onclick="closeInsights(); ${freqMerch ? `filterByMerchant('${escapeJs(freqMerch.merchant)}')` : ''}">
+      <div class="hl-kicker">Most Frequent</div>
       <div class="hl-main">${freqMerch ? escapeHtml(freqMerch.merchant) : '—'}</div>
-      <div class="hl-sub">${freqMerch ? `${freqMerch.count} visits • ${fmt(freqMerch.amount)} total` : 'No data'}</div>
+      <div class="hl-sub">${freqMerch ? `${freqMerch.count}x • ${fmt(freqMerch.amount)}` : 'No data'}</div>
     </div>
-    <div class="highlight-card" onclick="${bigTx ? `filterByMerchant('${escapeJs(bigTx.merchantKey)}')` : ''}">
-      <div class="hl-kicker">Biggest Single Spend</div>
+    <div class="highlight-card" onclick="closeInsights(); ${bigTx ? `filterByMerchant('${escapeJs(bigTx.merchantKey)}')` : ''}">
+      <div class="hl-kicker">Biggest Spend</div>
       <div class="hl-main">${bigTx ? escapeHtml(bigTx.place) : '—'}</div>
       <div class="hl-sub">${bigTx ? `${fmt(bigTx.amount)} on ${bigTx.date}` : 'No data'}</div>
     </div>
   `;
 
-  // Recommendations
-  document.getElementById('recCountBadge').textContent = `${a.recommendations.length} insights`;
+  document.getElementById('recCountBadge').textContent = String(a.recommendations.length);
   document.getElementById('recList').innerHTML = a.recommendations.length
     ? a.recommendations.map(r => `
         <div class="rec-item ${r.type}">
@@ -506,53 +514,27 @@ function renderOverview(scoped, a) {
       `).join('')
     : '<p style="font-size:13px;color:var(--muted);">Everything looks clean! No anomalies detected.</p>';
 
-  // Category Bars
+  document.getElementById('insightsExtraStats').textContent =
+    `Sub-₹500: ${fmt(a.sub500Total)} (${a.sub500Count} txns) • Excluded CC Bills: ${fmt(a.totalExcludedCC)} • Transfers: ${fmt(a.totalExcludedTransfers)}`;
+
+  // Tight Category Bars (top 6 on Home)
   const catColors = ['#6c8cff', '#34d399', '#c084fc', '#fbbf24', '#f87171', '#38bdf8', '#fb923c', '#a3e635'];
   const maxCat = a.byCategory[0]?.amount || 1;
-  document.getElementById('categoryBars').innerHTML = a.byCategory.map((c, idx) => `
+  document.getElementById('categoryBars').innerHTML = a.byCategory.slice(0, 6).map((c, idx) => `
     <div class="bar-item" onclick="filterByCategory('${escapeJs(c.category)}')">
       <div class="bar-row">
         <span class="bar-label">${escapeHtml(c.category)}</span>
-        <span class="bar-val">${fmt(c.amount)} (${c.pct.toFixed(1)}%)</span>
+        <span class="bar-val">${fmt(c.amount)} (${c.pct.toFixed(0)}%)</span>
       </div>
       <div class="bar-track">
         <div class="bar-fill" style="width:${(c.amount / maxCat) * 100}%;background:${catColors[idx % catColors.length]};"></div>
       </div>
     </div>
   `).join('') || '<p style="color:var(--muted);font-size:13px;">No spend data.</p>';
+}
 
-  // Bank Bars
-  const maxBank = a.byBank[0]?.amount || 1;
-  document.getElementById('bankBars').innerHTML = a.byBank.map((b, idx) => `
-    <div class="bar-item" onclick="filterByBank('${escapeJs(b.bank)}')">
-      <div class="bar-row">
-        <span class="bar-label">${escapeHtml(b.bank)}</span>
-        <span class="bar-val">${fmt(b.amount)} (${b.pct.toFixed(1)}%)</span>
-      </div>
-      <div class="bar-track">
-        <div class="bar-fill" style="width:${(b.amount / maxBank) * 100}%;background:${catColors[(idx + 2) % catColors.length]};"></div>
-      </div>
-    </div>
-  `).join('') || '<p style="color:var(--muted);font-size:13px;">No bank data.</p>';
-
-  // Top Merchants
-  document.getElementById('topMerchantsBody').innerHTML = a.topMerchants.map(m => `
-    <tr style="cursor:pointer;" onclick="filterByMerchant('${escapeJs(m.merchant)}')">
-      <td class="mob-primary">
-        <div class="mob-row1">
-          <strong class="mob-merchant">${escapeHtml(m.merchant)}</strong>
-          <span class="mob-amt">${fmt(m.amount)}</span>
-        </div>
-        <div class="mob-row2">
-          <span>${m.count} txn${m.count > 1 ? 's' : ''}</span>
-          <span class="kpi-badge badge-muted">${escapeHtml(m.category)}</span>
-        </div>
-      </td>
-      <td class="desk-only"><span class="kpi-badge badge-muted">${escapeHtml(m.category)}</span></td>
-      <td class="desk-only">${m.count}</td>
-      <td class="desk-only amt">${fmt(m.amount)}</td>
-    </tr>
-  `).join('') || '<tr><td colspan="4" style="color:var(--muted);text-align:center;">No merchants yet.</td></tr>';
+function closeInsights() {
+  document.getElementById('insightsModal').classList.remove('open');
 }
 
 function filterByCategory(cat) {
@@ -842,11 +824,11 @@ function renderTransactions(scoped) {
         </td>
         <td class="mob-primary">
           <div class="mob-row1">
-            <div class="mob-merchant"><strong>${escapeHtml(t.place)}</strong>${srcBadge}${flagsHtml}</div>
+            <div class="mob-merchant"><strong>${escapeHtml(t.place)}</strong></div>
             <span class="mob-amt ${t.drcr === 'CR' ? 'amt-cr' : ''}">${amtFormatted}</span>
           </div>
           <div class="mob-row2">
-            <span class="mob-meta">${t.date.slice(5)} • ${escapeHtml(t.account)}</span>
+            <span class="mob-meta">${t.date.slice(5)} ${escapeHtml(t.timeDisplay)}</span>
             <span class="kpi-badge badge-blue">${escapeHtml(t.category)}</span>
           </div>
           ${subNote ? `<div class="mob-note">${escapeHtml(subNote)}</div>` : ''}
@@ -1015,7 +997,15 @@ function openEditModal(txId) {
   editingTxId = txId;
 
   document.getElementById('editModalTitle').textContent = tx.place;
-  document.getElementById('editModalSub').textContent = `${tx.date} • ${tx.account} • ${SpendEngine.fmtINR(tx.amount)} (${tx.drcr})`;
+  document.getElementById('editModalSub').textContent = `${tx.date} ${tx.timeDisplay} • ${tx.account} • ${SpendEngine.fmtINR(tx.amount)} (${tx.drcr})`;
+  const detEl = document.getElementById('editModalDetails');
+  const extraInfo = [tx.kindReason, tx.sources.join(' + '), ...(tx.flags || [])].filter(Boolean).join(' • ');
+  if (extraInfo) {
+    detEl.textContent = extraInfo;
+    detEl.style.display = 'block';
+  } else {
+    detEl.style.display = 'none';
+  }
 
   const catSel = document.getElementById('editCategory');
   const allCats = [...new Set([...SpendEngine.DEFAULT_CATEGORIES, tx.category, 'CC BILL PAYMENT', 'TRANSFER', 'WALLET TOP-UP', 'REFUND', 'SALARY'])];
@@ -1184,6 +1174,13 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.getElementById('prevMonthBtn').addEventListener('click', () => stepMonth(-1));
   document.getElementById('nextMonthBtn').addEventListener('click', () => stepMonth(1));
+  document.getElementById('openInsightsBtn').addEventListener('click', () => {
+    document.getElementById('insightsModal').classList.add('open');
+  });
+  document.getElementById('insightsCloseBtn').addEventListener('click', closeInsights);
+  document.getElementById('insightsModal').addEventListener('click', (e) => {
+    if (e.target.id === 'insightsModal') closeInsights();
+  });
   document.getElementById('periodPickerBtn').addEventListener('click', () => {
     renderPeriodSheet();
     document.getElementById('periodModal').classList.add('open');
