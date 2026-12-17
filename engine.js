@@ -1310,7 +1310,7 @@ const SpendEngine = (() => {
     };
 
     const DATE_PAT = '(\\d{1,2}[\\s\\-\\/]+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\\s,\\-\\/]+\\d{2,4}|\\d{1,2}[\\-\\/]\\d{1,2}[\\-\\/]\\d{2,4})';
-    const dueMatch = fullText.match(new RegExp(`(?:payment\\s+due\\s+date|due\\s+date|pay\\s+by|due\\s+on)\\s*[:\\-]?\\s*${DATE_PAT}`, 'i'));
+    const dueMatch = fullText.match(new RegExp(`(?:payment\\s+due\\s+date|due\\s+date|pay\\s+by|due\\s+on|on\\s+or\\s+before|last\\s+date(?:\\s+for\\s+payment)?)\\s*[:\\-]?\\s*${DATE_PAT}`, 'i'));
     const stmtMatch = fullText.match(new RegExp(`(?:statement\\s+date|bill\\s+date|generated\\s+on)\\s*[:\\-]?\\s*${DATE_PAT}`, 'i'));
 
     const dueDt = dueMatch ? parseIndianDate(dueMatch[1]) : null;

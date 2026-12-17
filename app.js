@@ -144,13 +144,23 @@ function formatGmailDate(d) {
   return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function findCardConfig(account) {
+  if (!state.creditCards) return { key: account, cfg: {} };
+  if (state.creditCards[account]) return { key: account, cfg: state.creditCards[account] };
+  const last4 = (account || '').match(/(\d{4})\s*$/)?.[1];
+  if (last4) {
+    const matchKey = Object.keys(state.creditCards).find(k => k.endsWith(last4));
+    if (matchKey) return { key: matchKey, cfg: state.creditCards[matchKey] };
+  }
+  return { key: account, cfg: {} };
+}
+
 function absorbCreditCardStatement(item) {
   const stmt = SpendEngine.parseCreditCardStatement(item);
   if (!stmt) return false;
-  const existing = state.creditCards[stmt.account] || {};
-  // Only overwrite with newer statement email (or if not yet set)
+  const { key, cfg: existing } = findCardConfig(stmt.account);
   if (!existing.lastStmtEmailDate || stmt.emailDate >= existing.lastStmtEmailDate) {
-    state.creditCards[stmt.account] = {
+    state.creditCards[key] = {
       ...existing,
       stmtDay: existing.manualDates ? existing.stmtDay : (stmt.stmtDay || existing.stmtDay),
       dueDay: existing.manualDates ? existing.dueDay : (stmt.dueDay || existing.dueDay),
@@ -158,6 +168,7 @@ function absorbCreditCardStatement(item) {
       lastDueDate: stmt.lastDueDate || existing.lastDueDate || '',
       lastStmtEmailDate: stmt.emailDate
     };
+    addSyncLog(`CC STMT captured: ${key} -> dueDay=${state.creditCards[key].dueDay}, stmtDue=₹${state.creditCards[key].lastStatementDue}`);
   }
   return true;
 }
@@ -1016,16 +1027,22 @@ function ordinal(n) {
 }
 
 function computeCreditCardSummaries(scopedTx) {
-  const cardSet = new Set(Object.keys(state.creditCards || {}));
-  // Auto-discover all credit cards across all imported transactions
+  const byLast4 = new Map();
+  // Auto-discover all credit cards across all imported transactions first (canonical account names)
   for (const t of state.transactions) {
-    if (/credit/i.test(t.account || '')) cardSet.add(t.account);
+    if (!/credit/i.test(t.account || '')) continue;
+    const last4 = (t.account || '').match(/(\d{4})\s*$/)?.[1] || t.account;
+    if (!byLast4.has(last4)) byLast4.set(last4, t.account);
+  }
+  for (const k of Object.keys(state.creditCards || {})) {
+    const last4 = k.match(/(\d{4})\s*$/)?.[1] || k;
+    if (!byLast4.has(last4)) byLast4.set(last4, k);
   }
 
   const activeScoped = (scopedTx || []).filter(t => !t.duplicateOf);
-  return [...cardSet].map(account => {
-    const cfg = (state.creditCards && state.creditCards[account]) || {};
-    const cardTx = activeScoped.filter(t => t.account === account);
+  return [...byLast4.entries()].map(([last4, account]) => {
+    const { cfg } = findCardConfig(account);
+    const cardTx = activeScoped.filter(t => t.account === account || (/credit/i.test(t.account || '') && (t.account || '').endsWith(last4)));
     // Billed spend includes all real DR charges (including wallet top-ups/GyFTR you owe the bank!) minus refunds
     const billedSpend = cardTx
       .filter(t => t.drcr === 'DR' && t.kind !== 'verification')
