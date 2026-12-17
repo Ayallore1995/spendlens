@@ -1668,8 +1668,7 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast('Rule added and applied!');
   });
 
-  // Credit Card Due-Date Modal + On-Device SMS Scanner
-  document.getElementById('scanSmsCardsBtn').addEventListener('click', scanDeviceBankSms);
+  // Credit Card Due-Date Modal
   document.getElementById('addCardBtn').addEventListener('click', () => openCardModal(''));
   document.getElementById('cardCancelBtn').addEventListener('click', () => document.getElementById('cardModal').classList.remove('open'));
   document.getElementById('cardSaveBtn').addEventListener('click', () => {
