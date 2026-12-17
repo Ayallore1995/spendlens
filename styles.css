@@ -1243,6 +1243,44 @@ body.mobile-view .cc-list {
   color: var(--accent);
 }
 
+/* =========================================================================
+   AI SPEND & WASTE ANALYZER REPORT
+   ========================================================================= */
+.ai-report {
+  margin-top: 14px;
+  padding: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.ai-report h2, .ai-report h3, .ai-report h4 {
+  margin: 14px 0 6px;
+  color: var(--accent);
+  font-size: 14.5px;
+}
+
+.ai-report h2:first-child, .ai-report h3:first-child, .ai-report h4:first-child {
+  margin-top: 0;
+}
+
+.ai-report ul {
+  margin: 4px 0 10px 18px;
+  padding: 0;
+}
+
+.ai-report li {
+  margin-bottom: 5px;
+}
+
+.ai-report p {
+  margin: 0 0 8px;
+}
+
+
 
 
 

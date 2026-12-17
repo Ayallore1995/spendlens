@@ -2333,8 +2333,280 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast('Transactions cleared.');
   });
 
+  // AI Spend & Waste Analyzer Modal
+  document.getElementById('openAiAuditBtn')?.addEventListener('click', () => {
+    closeInsights();
+    openAiAuditModal();
+  });
+  document.getElementById('aiAuditCloseBtn')?.addEventListener('click', () => {
+    document.getElementById('aiAuditModal').classList.remove('open');
+  });
+  document.getElementById('aiClearKeyBtn')?.addEventListener('click', () => {
+    localStorage.removeItem('spendlens_gemini_key');
+    document.getElementById('aiApiKeyInput').value = '';
+    showToast('Removed saved Gemini API key from this device.');
+  });
+  document.getElementById('runAiAuditBtn')?.addEventListener('click', runAiAudit);
+  document.getElementById('copyAiPromptBtn')?.addEventListener('click', copyAiAuditPrompt);
+
   loadState();
 });
+
+// =========================================================================
+// AI Spend & Waste Analyzer (Zero-Cloud Copy Prompt + Opt-in Gemini API)
+// =========================================================================
+function sanitizeLabelForAi(str) {
+  return String(str || '')
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+/g, '[UPI]')
+    .replace(/\b\d{4,}\b/g, 'XXXX')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function openAiAuditModal() {
+  const periodLbl = document.getElementById('periodLabel')?.textContent || 'Selected Period';
+  document.getElementById('aiAuditPeriodLbl').textContent = periodLbl;
+  document.getElementById('aiApiKeyInput').value = localStorage.getItem('spendlens_gemini_key') || '';
+  document.getElementById('aiContextInput').value = localStorage.getItem('spendlens_ai_context') || '';
+  document.getElementById('aiOutlierInput').value = localStorage.getItem('spendlens_ai_outlier') || '25000';
+  const savedModel = localStorage.getItem('spendlens_ai_model');
+  if (savedModel) document.getElementById('aiModelSelect').value = savedModel;
+
+  const savedReport = localStorage.getItem('spendlens_ai_last_report');
+  const repEl = document.getElementById('aiAuditReport');
+  if (savedReport) {
+    repEl.innerHTML = renderSafeMarkdown(savedReport);
+    repEl.style.display = 'block';
+  } else {
+    repEl.style.display = 'none';
+  }
+  document.getElementById('aiAuditStatus').style.display = 'none';
+  document.getElementById('aiAuditModal').classList.add('open');
+}
+
+function buildAiAuditPrompt() {
+  const fmt = SpendEngine.fmtINR;
+  const periodLbl = document.getElementById('periodLabel')?.textContent || 'Selected Period';
+  const contextNote = (document.getElementById('aiContextInput')?.value || '').trim();
+  const outlierThreshold = Math.max(parseFloat(document.getElementById('aiOutlierInput')?.value) || 0, 0);
+
+  const active = (lastScoped || []).filter(t => !t.duplicateOf);
+  const spends = active.filter(t => t.countsAsSpend);
+  const a = lastAnalytics || SpendEngine.computeAnalytics(lastScoped, state.wallets);
+
+  const recurringSpends = outlierThreshold > 0 ? spends.filter(t => t.amount <= outlierThreshold) : spends;
+  const oneOffSpends = outlierThreshold > 0 ? spends.filter(t => t.amount > outlierThreshold) : [];
+
+  const recTotal = recurringSpends.reduce((s, t) => s + t.amount, 0);
+  const oneOffTotal = oneOffSpends.reduce((s, t) => s + t.amount, 0);
+
+  // Monthly trend (recurring vs one-off)
+  const byMonth = {};
+  for (const t of spends) {
+    const ym = (t.date || '').slice(0, 7);
+    if (!ym) continue;
+    if (!byMonth[ym]) byMonth[ym] = { rec: 0, oneOff: 0, count: 0 };
+    if (outlierThreshold > 0 && t.amount > outlierThreshold) byMonth[ym].oneOff += t.amount;
+    else byMonth[ym].rec += t.amount;
+    byMonth[ym].count++;
+  }
+  const monthLines = Object.entries(byMonth)
+    .sort((x, y) => x[0].localeCompare(y[0]))
+    .slice(-24)
+    .map(([ym, v]) => `- ${ym}: Recurring ${fmt(v.rec)}${v.oneOff > 0 ? ` | One-offs ${fmt(v.oneOff)}` : ''} (${v.count} txns)`)
+    .join('\n');
+
+  // Category split (recurring vs one-off)
+  const catMap = {};
+  for (const t of spends) {
+    const c = t.category || 'UNCATEGORIZED';
+    if (!catMap[c]) catMap[c] = { rec: 0, oneOff: 0, count: 0 };
+    if (outlierThreshold > 0 && t.amount > outlierThreshold) catMap[c].oneOff += t.amount;
+    else catMap[c].rec += t.amount;
+    catMap[c].count++;
+  }
+  const catLines = Object.entries(catMap)
+    .sort((x, y) => (y[1].rec + y[1].oneOff) - (x[1].rec + x[1].oneOff))
+    .map(([c, v]) => `- ${c}: Recurring ${fmt(v.rec)}${v.oneOff > 0 ? ` | One-offs ${fmt(v.oneOff)}` : ''} (${v.count} txns)`)
+    .join('\n');
+
+  // Top 20 recurring merchants
+  const mMap = {};
+  for (const t of recurringSpends) {
+    const k = sanitizeLabelForAi(t.merchantKey || t.place);
+    if (!mMap[k]) mMap[k] = { total: 0, count: 0, cat: t.category };
+    mMap[k].total += t.amount;
+    mMap[k].count++;
+  }
+  const topMerchLines = Object.entries(mMap)
+    .sort((x, y) => y[1].total - x[1].total)
+    .slice(0, 20)
+    .map(([m, v]) => `- ${m} [${v.cat}]: ${fmt(v.total)} (${v.count}x, avg ${fmt(v.total / v.count)})`)
+    .join('\n');
+
+  // Top 15 one-off big spends
+  const oneOffLines = oneOffSpends
+    .sort((x, y) => y.amount - x.amount)
+    .slice(0, 15)
+    .map(t => `- ${t.date} | ${sanitizeLabelForAi(t.place)} [${t.category}]: ${fmt(t.amount)}`)
+    .join('\n');
+
+  // Itemized Swiggy Food & Instamart highlights (if present)
+  const itemCounts = {};
+  for (const t of spends) {
+    const rawItems = t.swiggyItems || (t.tags === '#SwiggyReceipt' ? t.note : '');
+    if (!rawItems) continue;
+    const cleaned = rawItems.replace(/^Swiggy.*?:\s*/i, '').replace(/^Items:\s*/i, '');
+    for (const part of cleaned.split(/,\s*/)) {
+      const item = sanitizeLabelForAi(part.replace(/^\d+\s*x\s*/i, '')).slice(0, 48);
+      if (item && item.length >= 3 && !/wallet|receipt|swiggy money|order/i.test(item)) {
+        itemCounts[item] = (itemCounts[item] || 0) + 1;
+      }
+    }
+  }
+  const topItems = Object.entries(itemCounts)
+    .sort((x, y) => y[1] - x[1])
+    .slice(0, 20)
+    .map(([item, cnt]) => `- ${item} (${cnt}x)`)
+    .join('\n');
+
+  return `You are a sharp, practical Indian personal finance coach auditing my spending data (all figures in INR ₹).
+Analyze the anonymized summary below. Be direct, specific with ₹ numbers, and avoid generic fluff.
+
+PERIOD: ${periodLbl}
+USER CONTEXT / LIFE EVENTS: ${contextNote || 'None provided'}
+ONE-OFF OUTLIER THRESHOLD: ${outlierThreshold > 0 ? fmt(outlierThreshold) : 'Disabled'}
+
+OVERALL SUMMARY:
+- Total Gross Spend: ${fmt(a.totalSpend)} (${spends.length} spends)
+- Net Personal Spend (after Splitwise/family reimbursements of ${fmt(a.totalReimbursements)}): ${fmt(a.netPersonalSpend)}
+- Normal Recurring Spend (<= ${fmt(outlierThreshold)}): ${fmt(recTotal)} (${recurringSpends.length} txns)
+- One-Off / Major Spends (> ${fmt(outlierThreshold)}): ${fmt(oneOffTotal)} (${oneOffSpends.length} txns)
+- Income recorded: ${fmt(a.totalIncome)}
+- Sub-₹500 micro-spends: ${fmt(a.sub500Total)} across ${a.sub500Count} transactions
+
+MONTHLY TREND:
+${monthLines || '- Single month / insufficient data'}
+
+CATEGORY BREAKDOWN (Recurring vs One-Offs):
+${catLines || '- No data'}
+
+TOP 20 RECURRING MERCHANTS:
+${topMerchLines || '- No data'}
+
+${oneOffLines ? `TOP ONE-OFF / MAJOR SPENDS (> ${fmt(outlierThreshold)}):\n${oneOffLines}\n` : ''}
+${topItems ? `FREQUENTLY ORDERED SWIGGY / INSTAMART ITEMS:\n${topItems}\n` : ''}
+
+PLEASE PROVIDE A STRUCTURED AUDIT WITH:
+1. **True Monthly Lifestyle Baseline** (clearly separating my normal recurring spend from one-off life events like wedding/renovation if applicable).
+2. **Top 5 Money Leaks & Waste** (exact merchants/categories, estimated monthly ₹ waste, and realistic ₹ savings).
+3. **Food Delivery, Dining & Groceries Check** (delivery frequency, avg ticket, and any repeated Swiggy/Instamart patterns).
+4. **Hidden Patterns & Blind Spots** (micro-spend creep, weekend spikes, subscriptions, or categories growing over time).
+5. **3 Concrete Action Targets for Next Month** (specific ₹ caps I can actually stick to).`;
+}
+
+function renderSafeMarkdown(md) {
+  const esc = escapeHtml(md || '');
+  const lines = esc.split(/\r?\n/);
+  let html = '';
+  let inList = false;
+  const fmtInline = (s) => s
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) {
+      if (inList) { html += '</ul>'; inList = false; }
+      continue;
+    }
+    const hMatch = line.match(/^(#{1,4})\s+(.+)$/);
+    if (hMatch) {
+      if (inList) { html += '</ul>'; inList = false; }
+      html += `<h3>${fmtInline(hMatch[2])}</h3>`;
+      continue;
+    }
+    const liMatch = line.match(/^(?:[-*•]|\d+\.)\s+(.+)$/);
+    if (liMatch) {
+      if (!inList) { html += '<ul>'; inList = true; }
+      html += `<li>${fmtInline(liMatch[1])}</li>`;
+      continue;
+    }
+    if (inList) { html += '</ul>'; inList = false; }
+    html += `<p>${fmtInline(line)}</p>`;
+  }
+  if (inList) html += '</ul>';
+  return html;
+}
+
+async function copyAiAuditPrompt() {
+  const context = (document.getElementById('aiContextInput')?.value || '').trim();
+  const outlier = document.getElementById('aiOutlierInput')?.value || '25000';
+  localStorage.setItem('spendlens_ai_context', context);
+  localStorage.setItem('spendlens_ai_outlier', outlier);
+  const prompt = buildAiAuditPrompt();
+  try {
+    await navigator.clipboard.writeText(prompt);
+    showToast('Copied anonymized AI audit prompt! Paste into Gemini or ChatGPT.');
+  } catch {
+    showToast('Clipboard blocked — try running directly with your Gemini API key.');
+  }
+}
+
+async function runAiAudit() {
+  const key = (document.getElementById('aiApiKeyInput')?.value || '').trim();
+  const model = document.getElementById('aiModelSelect')?.value || 'gemini-2.5-flash';
+  const context = (document.getElementById('aiContextInput')?.value || '').trim();
+  const outlier = document.getElementById('aiOutlierInput')?.value || '25000';
+
+  if (!key) {
+    showToast('Paste your Gemini API key first (or use Copy Prompt).');
+    return;
+  }
+  localStorage.setItem('spendlens_gemini_key', key);
+  localStorage.setItem('spendlens_ai_context', context);
+  localStorage.setItem('spendlens_ai_outlier', outlier);
+  localStorage.setItem('spendlens_ai_model', model);
+
+  const btn = document.getElementById('runAiAuditBtn');
+  const statusEl = document.getElementById('aiAuditStatus');
+  const reportEl = document.getElementById('aiAuditReport');
+  const origTxt = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '⏳ Analyzing…';
+  statusEl.style.display = 'block';
+  statusEl.textContent = `Sending anonymized summary to ${model}…`;
+
+  try {
+    const prompt = buildAiAuditPrompt();
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.4, maxOutputTokens: 2048 }
+      })
+    });
+    const data = await resp.json();
+    if (!resp.ok || data.error) {
+      throw new Error(data.error?.message || `HTTP ${resp.status}`);
+    }
+    const text = data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('\n').trim();
+    if (!text) throw new Error('Empty response from Gemini.');
+
+    localStorage.setItem('spendlens_ai_last_report', text);
+    reportEl.innerHTML = renderSafeMarkdown(text);
+    reportEl.style.display = 'block';
+    statusEl.textContent = `Audit complete (${document.getElementById('periodLabel')?.textContent || 'Selected Period'}) ✓`;
+  } catch (err) {
+    statusEl.textContent = `Error: ${err.message || err}`;
+    showToast(`AI Audit failed: ${err.message || err}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origTxt;
+  }
+}
 
 function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
