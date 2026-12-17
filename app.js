@@ -108,6 +108,10 @@ async function runLiveGmailSync(silent = false) {
     showToast('Paste your Apps Script Web App URL & Secret Token below to enable 1-click sync.');
     return;
   }
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/i.test(url.trim())) {
+    showToast('Blocked: Sync URL must be an official https://script.google.com/macros/s/.../exec Web App URL.');
+    return;
+  }
   const btn = document.getElementById('syncGmailBtn');
   const stopBtn = document.getElementById('stopSyncBtn');
   const progBox = document.getElementById('syncProgressBox');
@@ -1181,9 +1185,16 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast(`Added ${SpendEngine.fmtINR(tx.amount)} (${tx.place}) from email!`);
   });
 
-  // Backup / Re-run / Clear
+  // Backup (strips secret sync token so exported files never leak credentials)
   document.getElementById('exportBackupBtn').addEventListener('click', () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const safeBackup = {
+      ownerName: state.ownerName,
+      rawTransactions: state.rawTransactions,
+      rules: state.rules,
+      merchantMemory: state.merchantMemory,
+      wallets: state.wallets
+    };
+    const blob = new Blob([JSON.stringify(safeBackup, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `spendlens_backup_${new Date().toISOString().slice(0, 10)}.json`;
@@ -1210,5 +1221,11 @@ function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 }
 function escapeJs(str) {
-  return String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  return String(str || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/[\r\n]+/g, ' ');
 }

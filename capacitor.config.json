@@ -4,7 +4,7 @@
   "webDir": "www",
   "android": {
     "backgroundColor": "#0f1117",
-    "allowMixedContent": true
+    "allowMixedContent": false
   },
   "server": {
     "url": "https://ayallore1995.github.io/spendlens/",
