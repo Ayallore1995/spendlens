@@ -2506,23 +2506,47 @@ function buildAiExportData(includeTransactions = true) {
     .sort((x, y) => y.amount - x.amount)
     .map(t => ({ date: t.date, merchant: sanitizeLabelForAi(t.place), category: t.category, amount_inr: Math.round(t.amount) }));
 
-  // Swiggy Food & Instamart item frequencies
-  const itemCounts = {};
-  for (const t of spends) {
-    const rawItems = t.swiggyItems || (t.tags === '#SwiggyReceipt' ? t.note : '');
-    if (!rawItems) continue;
+  // Separate itemized breakdown for Online Groceries (Instamart) vs Online Food Delivery (Swiggy)
+  const extractItems = (t) => {
+    const rawItems = t.swiggyItems || (t.tags === '#SwiggyReceipt' || /^Items:/i.test(t.note || '') ? t.note : '');
+    if (!rawItems) return [];
     const cleaned = rawItems.replace(/^Swiggy.*?:\s*/i, '').replace(/^Items:\s*/i, '');
-    for (const part of cleaned.split(/,\s*/)) {
-      const item = sanitizeLabelForAi(part.replace(/^\d+\s*x\s*/i, '')).slice(0, 56);
-      if (item && item.length >= 3 && !/wallet|receipt|swiggy money|order/i.test(item)) {
-        itemCounts[item] = (itemCounts[item] || 0) + 1;
-      }
+    return cleaned.split(/,\s*/)
+      .map(part => sanitizeLabelForAi(part.replace(/^\d+\s*x\s*/i, '')).slice(0, 64))
+      .filter(item => item && item.length >= 3 && !/wallet|receipt|swiggy money|verified via/i.test(item));
+  };
+
+  const groceryItemCounts = {};
+  const foodItemCounts = {};
+  const itemizedGroceryOrders = [];
+  const itemizedFoodOrders = [];
+
+  for (const t of spends) {
+    const items = extractItems(t);
+    if (!items.length) continue;
+    const isGrocery = t.category === 'GROCERIES' || /INSTAMART/i.test(t.place || '');
+    const orderEntry = { date: t.date, merchant: sanitizeLabelForAi(t.place), amount_inr: Math.round(t.amount), items };
+    if (isGrocery) {
+      itemizedGroceryOrders.push(orderEntry);
+      for (const it of items) groceryItemCounts[it] = (groceryItemCounts[it] || 0) + 1;
+    } else {
+      itemizedFoodOrders.push(orderEntry);
+      for (const it of items) foodItemCounts[it] = (foodItemCounts[it] || 0) + 1;
     }
   }
-  const swiggy_instamart_top_items = Object.entries(itemCounts)
-    .sort((x, y) => y[1] - x[1])
-    .slice(0, 40)
-    .map(([item, count]) => ({ item, count }));
+
+  const grocery_items_analysis = {
+    itemized_orders_count: itemizedGroceryOrders.length,
+    coverage_note: 'Item-level details come from Swiggy Instamart receipt emails; Blinkit/BigBasket/Zepto are totals-only unless their invoices are synced.',
+    top_grocery_items: Object.entries(groceryItemCounts).sort((x, y) => y[1] - x[1]).slice(0, 50).map(([item, count]) => ({ item, count })),
+    recent_itemized_orders: itemizedGroceryOrders.sort((x, y) => y.date.localeCompare(x.date)).slice(0, 60)
+  };
+
+  const food_delivery_items_analysis = {
+    itemized_orders_count: itemizedFoodOrders.length,
+    top_dishes: Object.entries(foodItemCounts).sort((x, y) => y[1] - x[1]).slice(0, 50).map(([dish, count]) => ({ dish, count })),
+    recent_itemized_orders: itemizedFoodOrders.sort((x, y) => y.date.localeCompare(x.date)).slice(0, 60)
+  };
 
   // Credit cards (anonymized: nickname + bank + milestone progress, NO card digits)
   const ccSummaries = computeCreditCardSummaries(aiScoped, 0);
@@ -2564,7 +2588,8 @@ function buildAiExportData(includeTransactions = true) {
     categories,
     top_recurring_merchants,
     one_off_major_spends,
-    swiggy_instamart_top_items,
+    grocery_items_analysis,
+    food_delivery_items_analysis,
     credit_cards
   };
 
@@ -2580,7 +2605,8 @@ function buildAiExportData(includeTransactions = true) {
           payment_via: t.bank || 'Other',
           is_one_off: isOneOff(t)
         };
-        if (t.swiggyItems) row.items = sanitizeLabelForAi(t.swiggyItems);
+        const items = extractItems(t);
+        if (items.length) row.items = items;
         return row;
       });
   }
@@ -2598,7 +2624,7 @@ ${contextNote || 'No special life events noted — treat spikes above the thresh
 **How the JSON is structured:**
 - \`summary\`: Overall recurring vs one-off totals (threshold: ${outlierThreshold > 0 ? fmt(outlierThreshold) : 'none'}), reimbursements, micro-spends (<₹500), and weekday vs weekend averages.
 - \`monthly_trend\`: Month-by-month recurring vs one-off spend + top categories.
-- \`categories\`, \`top_recurring_merchants\`, \`one_off_major_spends\`, \`swiggy_instamart_top_items\`, \`credit_cards\`, and \`transactions\`.
+- \`categories\`, \`top_recurring_merchants\`, \`one_off_major_spends\`, \`grocery_items_analysis\` (per-item Instamart grocery orders & frequencies), \`food_delivery_items_analysis\` (per-dish Swiggy orders), \`credit_cards\`, and \`transactions\`.
 
 **Please analyze this deeply and start a conversation with me:**
 1. **True Monthly Lifestyle Baseline**: Separate my normal recurring monthly burn from major one-off life events (like wedding / house renovation). What is my real monthly baseline?
