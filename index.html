@@ -239,7 +239,10 @@
       <div class="card tight-card" style="margin-bottom:12px;">
         <div class="section-title" style="margin-bottom:6px;">
           <span>💳 Credit Cards & Due Dates</span>
-          <button class="btn btn-sm btn-primary" id="addCardBtn">+ Add Card</button>
+          <div style="display:flex;gap:6px;">
+            <button class="btn btn-sm" id="scanSmsCardsBtn" title="Read bank SMS on-device (APK only)">📩 Scan SMS</button>
+            <button class="btn btn-sm btn-primary" id="addCardBtn">+ Add</button>
+          </div>
         </div>
         <p style="font-size:12.5px;color:var(--muted);">
           Tracks total billed spend on each credit card (including gift card loads you owe the bank) and reminds you before due dates.
@@ -521,7 +524,7 @@
         <input type="number" class="input" id="cardLimitInput" min="0" placeholder="e.g. 50000" />
       </div>
       <div class="modal-actions">
-        <button class="btn btn-danger" id="cardDeleteBtn" style="margin-right:auto;display:none;">Remove</button>
+        <button class="btn btn-danger" id="cardDeleteBtn" style="margin-right:auto;display:none;">Hide Card</button>
         <button class="btn" id="cardCancelBtn">Cancel</button>
         <button class="btn btn-primary" id="cardSaveBtn">Save Card</button>
       </div>

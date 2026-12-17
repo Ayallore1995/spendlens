@@ -14,6 +14,7 @@ let state = {
   merchantMemory: {},
   wallets: [...SpendEngine.DEFAULT_WALLETS],
   creditCards: {}, // { "HDFC credit 6621": { stmtDay: 12, dueDay: 2, limit: 50000 } }
+  hiddenCards: [], // last-4 suffixes of closed/debit/extra cards to hide
   syncConfig: { url: DEFAULT_SYNC_URL, token: '', days: 14, autoSync: false, lastSyncedAt: '' }
 };
 
@@ -64,6 +65,7 @@ function loadState() {
           })
         : [...SpendEngine.DEFAULT_WALLETS];
       state.creditCards = parsed.creditCards || {};
+      state.hiddenCards = Array.isArray(parsed.hiddenCards) ? parsed.hiddenCards : [];
       state.syncConfig = { url: DEFAULT_SYNC_URL, token: '', days: 14, autoSync: false, lastSyncedAt: '', ...(parsed.syncConfig || {}) };
       if (!state.syncConfig.url) state.syncConfig.url = DEFAULT_SYNC_URL;
     }
@@ -86,6 +88,7 @@ function saveState() {
       merchantMemory: state.merchantMemory,
       wallets: state.wallets,
       creditCards: state.creditCards,
+      hiddenCards: state.hiddenCards,
       syncConfig: state.syncConfig
     }));
   } catch (e) {
@@ -1026,23 +1029,34 @@ function ordinal(n) {
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 }
 
+function isRealCreditCardAccount(acct) {
+  if (!acct) return false;
+  if (!/credit/i.test(acct)) return false;
+  if (/debit|fastag|wallet|swiggy|amazon pay|upi|savings/i.test(acct)) return false;
+  // Require a 4-digit card suffix so random generic strings don't clutter the list
+  return /\b\d{4}\b/.test(acct);
+}
+
 function computeCreditCardSummaries(scopedTx) {
+  const hiddenSet = new Set(state.hiddenCards || []);
   const byLast4 = new Map();
-  // Auto-discover all credit cards across all imported transactions first (canonical account names)
+  // Auto-discover only genuine credit cards with 4-digit suffixes
   for (const t of state.transactions) {
-    if (!/credit/i.test(t.account || '')) continue;
-    const last4 = (t.account || '').match(/(\d{4})\s*$/)?.[1] || t.account;
+    if (!isRealCreditCardAccount(t.account)) continue;
+    const last4 = t.account.match(/(\d{4})\s*$/)?.[1];
+    if (!last4 || hiddenSet.has(last4)) continue;
     if (!byLast4.has(last4)) byLast4.set(last4, t.account);
   }
   for (const k of Object.keys(state.creditCards || {})) {
     const last4 = k.match(/(\d{4})\s*$/)?.[1] || k;
+    if (hiddenSet.has(last4)) continue;
     if (!byLast4.has(last4)) byLast4.set(last4, k);
   }
 
   const activeScoped = (scopedTx || []).filter(t => !t.duplicateOf);
   return [...byLast4.entries()].map(([last4, account]) => {
     const { cfg } = findCardConfig(account);
-    const cardTx = activeScoped.filter(t => t.account === account || (/credit/i.test(t.account || '') && (t.account || '').endsWith(last4)));
+    const cardTx = activeScoped.filter(t => t.account === account || (isRealCreditCardAccount(t.account) && (t.account || '').endsWith(last4)));
     // Billed spend includes all real DR charges (including wallet top-ups/GyFTR you owe the bank!) minus refunds
     const billedSpend = cardTx
       .filter(t => t.drcr === 'DR' && t.kind !== 'verification')
@@ -1081,8 +1095,46 @@ function openCardModal(accountKey = '') {
   document.getElementById('cardStmtDayInput').value = cfg.stmtDay || '';
   document.getElementById('cardDueDayInput').value = cfg.dueDay || '';
   document.getElementById('cardLimitInput').value = cfg.limit || '';
-  document.getElementById('cardDeleteBtn').style.display = (accountKey && state.creditCards[accountKey]) ? 'inline-block' : 'none';
+  document.getElementById('cardDeleteBtn').style.display = accountKey ? 'inline-block' : 'none';
   document.getElementById('cardModal').classList.add('open');
+}
+
+async function scanDeviceBankSms() {
+  const plugin = window.Capacitor?.Plugins?.SmsReader;
+  if (!plugin || typeof plugin.readBankSms !== 'function') {
+    showToast('SMS scanning works inside the latest SpendLens.apk on Android (reinstall once to grant READ_SMS).');
+    return;
+  }
+  const btn = document.getElementById('scanSmsCardsBtn');
+  const orig = btn ? btn.textContent : '';
+  if (btn) { btn.textContent = '⏳ Scanning…'; btn.disabled = true; }
+
+  try {
+    const res = await plugin.readBankSms({ days: 45 });
+    const msgs = Array.isArray(res?.messages) ? res.messages : [];
+    let stmtsFound = 0;
+    const parsedTx = [];
+    for (const m of msgs) {
+      if (absorbCreditCardStatement(m)) {
+        stmtsFound++;
+        continue;
+      }
+      const tx = SpendEngine.parseBankEmail(m);
+      if (tx) {
+        tx.source = 'sms';
+        tx.sources = ['sms'];
+        parsedTx.push(tx);
+      }
+    }
+    const merged = mergeRawTransactions(parsedTx);
+    saveState();
+    reclassifyAndRender();
+    showToast(`Scanned ${msgs.length} bank SMS • ${stmtsFound} CC due dates • +${merged.added} new txns`);
+  } catch (err) {
+    showToast(`SMS scan error: ${err.message || err}`);
+  } finally {
+    if (btn) { btn.textContent = orig; btn.disabled = false; }
+  }
 }
 
 function renderWallets(a) {
@@ -1616,7 +1668,8 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast('Rule added and applied!');
   });
 
-  // Credit Card Due-Date Modal
+  // Credit Card Due-Date Modal + On-Device SMS Scanner
+  document.getElementById('scanSmsCardsBtn').addEventListener('click', scanDeviceBankSms);
   document.getElementById('addCardBtn').addEventListener('click', () => openCardModal(''));
   document.getElementById('cardCancelBtn').addEventListener('click', () => document.getElementById('cardModal').classList.remove('open'));
   document.getElementById('cardSaveBtn').addEventListener('click', () => {
@@ -1626,18 +1679,22 @@ document.addEventListener('DOMContentLoaded', () => {
     const dueDay = parseInt(document.getElementById('cardDueDayInput').value, 10) || null;
     const limit = parseFloat(document.getElementById('cardLimitInput').value) || 0;
     state.creditCards[acct] = { ...(state.creditCards[acct] || {}), stmtDay, dueDay, limit, manualDates: true };
+    const last4 = acct.match(/(\d{4})\s*$/)?.[1];
+    if (last4) state.hiddenCards = (state.hiddenCards || []).filter(x => x !== last4);
     document.getElementById('cardModal').classList.remove('open');
     saveState();
     renderAll();
     showToast(`Saved due date for ${acct}!`);
   });
   document.getElementById('cardDeleteBtn').addEventListener('click', () => {
-    if (editingCardKey && state.creditCards[editingCardKey]) {
+    if (editingCardKey) {
       delete state.creditCards[editingCardKey];
+      const last4 = editingCardKey.match(/(\d{4})\s*$/)?.[1] || editingCardKey;
+      if (!state.hiddenCards.includes(last4)) state.hiddenCards.push(last4);
       document.getElementById('cardModal').classList.remove('open');
       saveState();
       renderAll();
-      showToast(`Removed saved dates for ${editingCardKey}.`);
+      showToast(`Hid ${editingCardKey} from Credit Cards list.`);
     }
   });
 
