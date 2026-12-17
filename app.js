@@ -133,7 +133,7 @@ async function runLiveGmailSync(silent = false) {
   if (totalDays <= 35) {
     chunks.push({ label: `Last ${totalDays} days`, params: { days: totalDays } });
   } else {
-    const CHUNK_DAYS = 45;
+    const CHUNK_DAYS = 30;
     let cursorEnd = new Date(now.getTime() + 86400000); // tomorrow (exclusive)
     let remaining = totalDays;
     while (remaining > 0) {
@@ -151,6 +151,10 @@ async function runLiveGmailSync(silent = false) {
   let totalAdded = 0;
   let totalSkipped = 0;
   let totalIgnored = 0;
+  let wakeLock = null;
+  try {
+    if (!silent && navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen');
+  } catch {}
 
   try {
     for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
@@ -171,8 +175,24 @@ async function runLiveGmailSync(silent = false) {
         const q = new URLSearchParams({ token: token.trim(), ...chunk.params });
         if (pageToken) q.set('pageToken', pageToken);
         const sep = url.includes('?') ? '&' : '?';
-        const resp = await fetch(`${url.trim()}${sep}${q.toString()}`);
-        const data = await resp.json();
+
+        // Auto-retry up to 3 times with backoff on transient network / Gmail quota blips
+        let data = null;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            const resp = await fetch(`${url.trim()}${sep}${q.toString()}`);
+            data = await resp.json();
+            if (data.error && /quota|rate|limit/i.test(data.error) && attempt < 3) {
+              throw new Error(data.error);
+            }
+            break;
+          } catch (fetchErr) {
+            if (attempt === 3 || syncAbortFlag) throw fetchErr;
+            const waitSec = attempt * 6;
+            if (progText) progText.textContent = `Cooling down (${waitSec}s) before retry ${attempt + 1}/3 on chunk ${cIdx + 1}/${chunks.length}…`;
+            await new Promise(r => setTimeout(r, waitSec * 1000));
+          }
+        }
         if (data.error) throw new Error(data.error);
 
         const items = Array.isArray(data.items) ? data.items : [];
@@ -192,9 +212,9 @@ async function runLiveGmailSync(silent = false) {
         if (res.added > 0) reclassifyAndRender();
 
         pageToken = data.nextPageToken || '';
-        // Brief pause between chunks to stay well inside Gmail API per-minute quota
+        // Cooldown between chunks to stay comfortably inside Gmail API per-minute quota
         if (pageToken || cIdx < chunks.length - 1) {
-          await new Promise(r => setTimeout(r, 1200));
+          await new Promise(r => setTimeout(r, 2500));
         }
       } while (pageToken && pageNum < 10);
     }
@@ -215,6 +235,7 @@ async function runLiveGmailSync(silent = false) {
     showToast(`Sync failed: ${err.message}`);
     if (progText) progText.textContent = `Error: ${err.message} (saved +${totalAdded} new before error)`;
   } finally {
+    try { if (wakeLock) await wakeLock.release(); } catch {}
     btn.textContent = origText;
     btn.disabled = false;
     if (stopBtn) stopBtn.style.display = 'none';

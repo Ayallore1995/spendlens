@@ -183,17 +183,22 @@ function fetchEmailsPage({ daysBack = 14, afterDate = '', beforeDate = '', pageT
 }
 
 function doGet(e) {
-  const params = (e && e.parameter) || {};
-  const token = params.token || '';
-  if (!SYNC_TOKEN || SYNC_TOKEN === 'CHANGE_ME_TO_YOUR_SECRET' || token !== SYNC_TOKEN) {
-    return ContentService.createTextOutput(JSON.stringify({ error: 'Unauthorized: invalid token' }))
+  try {
+    const params = (e && e.parameter) || {};
+    const token = params.token || '';
+    if (!SYNC_TOKEN || token !== SYNC_TOKEN) {
+      return ContentService.createTextOutput(JSON.stringify({ error: 'Unauthorized: invalid token' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    const daysBack = Math.min(Math.max(parseInt(params.days || '14', 10) || 14, 1), 1200);
+    const afterDate = params.after || '';
+    const beforeDate = params.before || '';
+    const pageToken = params.pageToken || '';
+    const { items, nextPageToken } = fetchEmailsPage({ daysBack, afterDate, beforeDate, pageToken, maxEmails: 50 });
+    return ContentService.createTextOutput(JSON.stringify({ ok: true, count: items.length, nextPageToken, items }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ error: String(err) }))
       .setMimeType(ContentService.MimeType.JSON);
   }
-  const daysBack = Math.min(Math.max(parseInt(params.days || '14', 10) || 14, 1), 1200);
-  const afterDate = params.after || '';
-  const beforeDate = params.before || '';
-  const pageToken = params.pageToken || '';
-  const { items, nextPageToken } = fetchEmailsPage({ daysBack, afterDate, beforeDate, pageToken, maxEmails: 75 });
-  return ContentService.createTextOutput(JSON.stringify({ ok: true, count: items.length, nextPageToken, items }))
-    .setMimeType(ContentService.MimeType.JSON);
 }
