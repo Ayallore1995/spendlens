@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://script.google.com https://*.googleusercontent.com https://generativelanguage.googleapis.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'none';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://script.google.com https://*.googleusercontent.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'none';" />
   <meta name="theme-color" content="#0f1117" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" href="icon-192.png" />
   <title>SpendLens — Personal Spend & Wallet Tracker</title>
-  <link rel="stylesheet" href="styles.css?v=44" />
+  <link rel="stylesheet" href="styles.css?v=45" />
 </head>
 <body>
   <div class="app-shell">
@@ -283,75 +283,58 @@
       <div class="wallet-grid" id="familyGrid"></div>
     </section>
 
-    <!-- AI SPEND COACH TAB -->
+    <!-- AI EXPORT & PROMPT TAB (100% Zero-Cloud) -->
     <section class="tab-panel" id="tab-ai">
-      <div class="card ai-tab-card">
+      <div class="card">
         <div class="ai-tab-head">
           <div>
-            <h3 style="margin:0;font-size:16px;">✨ AI Spend Coach</h3>
-            <div style="font-size:11.5px;color:var(--muted);" id="aiScopeInfo">Anonymized summary • Choose period →</div>
+            <h3 style="margin:0;font-size:16px;">✨ Export for AI Analysis</h3>
+            <div style="font-size:11.5px;color:var(--muted);" id="aiScopeInfo">100% local & anonymized — attach JSON to Neon, Carbon, Gemini, or Claude</div>
           </div>
-          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-            <select id="aiScopeSelect" class="input" style="font-size:12px;padding:5px 8px;">
-              <option value="CURRENT">Top Bar Period</option>
-              <option value="LAST_3M">Last 3 Months</option>
-              <option value="LAST_6M">Last 6 Months</option>
-              <option value="THIS_FY">This FY (Apr–Mar)</option>
-              <option value="LAST_12M" selected>Last 12 Months</option>
-              <option value="ALL">All Time</option>
-            </select>
-            <button class="btn btn-sm" id="aiNewChatBtn" type="button" title="Clear conversation">New Chat</button>
+          <select id="aiScopeSelect" class="input" style="font-size:12px;padding:6px 9px;">
+            <option value="CURRENT">Top Bar Period</option>
+            <option value="LAST_3M">Last 3 Months</option>
+            <option value="LAST_6M">Last 6 Months</option>
+            <option value="THIS_FY">This FY (Apr–Mar)</option>
+            <option value="LAST_12M" selected>Last 12 Months</option>
+            <option value="ALL">All Time</option>
+          </select>
+        </div>
+
+        <div class="form-row">
+          <label>Life Events / Context Note (included in prompt & JSON, saved locally)</label>
+          <textarea class="input" id="aiContextInput" rows="2" placeholder="e.g. Last year included my wedding & house renovation — separate one-off big spends from my normal recurring monthly habits."></textarea>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:8px;">
+          <div class="form-row" style="margin-bottom:0;">
+            <label>One-Off Outlier Threshold (₹)</label>
+            <input type="number" class="input" id="aiOutlierInput" min="0" step="1000" value="25000" placeholder="25000" />
+          </div>
+          <div class="form-row" style="margin-bottom:0;display:flex;align-items:flex-end;">
+            <label class="checkbox-row" style="margin:0;padding:8px 0;">
+              <input type="checkbox" id="aiIncludeTxList" checked />
+              <span>Include full anonymized transaction list in JSON</span>
+            </label>
           </div>
         </div>
 
-        <details id="aiSettingsDetails" class="ai-settings-box">
-          <summary>⚙️ API Key, Model & Life-Events Context</summary>
-          <div style="margin-top:10px;">
-            <div class="form-row">
-              <label>Life Events / Context Note (saved locally)</label>
-              <textarea class="input" id="aiContextInput" rows="2" placeholder="e.g. Last year included my wedding & house renovation — separate one-offs from normal monthly habits."></textarea>
-            </div>
-            <div class="grid-2" style="margin-bottom:0;">
-              <div class="form-row">
-                <label>One-Off Threshold (₹)</label>
-                <input type="number" class="input" id="aiOutlierInput" min="0" step="1000" value="25000" placeholder="25000" />
-              </div>
-              <div class="form-row">
-                <label>Gemini Model</label>
-                <select id="aiModelSelect">
-                  <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Recommended)</option>
-                  <option value="gemini-3.5-flash">Gemini 3.5 Flash (Balanced)</option>
-                  <option value="gemini-3.5-pro">Gemini 3.5 Pro (Deepest)</option>
-                </select>
-              </div>
-            </div>
-            <div class="form-row">
-              <label style="display:flex;justify-content:space-between;align-items:center;">
-                <span>Gemini API Key (device-only)</span>
-                <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="font-size:11px;color:var(--accent);">Get key ↗</a>
-              </label>
-              <div style="display:flex;gap:6px;">
-                <input type="password" class="input" id="aiApiKeyInput" placeholder="AIza..." autocomplete="off" style="flex:1;" />
-                <button class="btn btn-sm" id="aiClearKeyBtn" type="button">Clear</button>
-              </div>
-            </div>
-            <button class="btn btn-sm" id="copyAiPromptBtn" type="button" style="width:100%;">📋 Copy Anonymized Summary Prompt (Zero-Cloud)</button>
-          </div>
+        <div id="aiExportStats" class="ai-stats-pill"></div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px;">
+          <button class="btn btn-primary" id="downloadAiJsonBtn" type="button">📦 Download JSON</button>
+          <button class="btn btn-primary" id="copyAiPromptBtn" type="button">📋 Copy Power Prompt</button>
+        </div>
+        <button class="btn" id="copyAiInlineBtn" type="button" style="width:100%;margin-top:8px;">⚡ Copy Prompt + Compact JSON (All-in-One Paste)</button>
+
+        <p style="font-size:11.5px;color:var(--muted);margin-top:10px;margin-bottom:8px;">
+          <strong>Best workflow:</strong> Tap <strong>📦 Download JSON</strong> → attach the file in your favorite AI (Neon / Carbon / Gemini / Claude) → tap <strong>📋 Copy Power Prompt</strong> and paste it! Zero card digits, account numbers, UPI handles, or raw emails are included.
+        </p>
+
+        <details class="ai-settings-box" style="margin-bottom:0;">
+          <summary>👀 Preview Power Prompt</summary>
+          <pre id="aiPromptPreview" style="white-space:pre-wrap;font-size:11.5px;color:var(--muted);margin-top:8px;font-family:inherit;line-height:1.45;"></pre>
         </details>
-
-        <div class="ai-quick-prompts" id="aiQuickPrompts">
-          <button class="chip" type="button" data-ai-q="Where am I wasting the most money? Give exact ₹ numbers and realistic monthly savings.">💸 Money leaks</button>
-          <button class="chip" type="button" data-ai-q="Separate my normal recurring monthly lifestyle spend from my one-off major spends and tell me my true monthly baseline.">💍 Baseline vs one-offs</button>
-          <button class="chip" type="button" data-ai-q="Audit my Online Food, Dining, and Groceries (including Swiggy/Instamart items). What habits should I change?">🍔 Food & Instamart</button>
-          <button class="chip" type="button" data-ai-q="Build me a realistic next-month budget with exact ₹ caps per category.">🎯 Next month budget</button>
-        </div>
-
-        <div id="aiChatThread" class="ai-chat-thread ai-chat-thread-tab"></div>
-
-        <div class="ai-chat-input-row">
-          <input type="text" class="input" id="aiChatInput" placeholder="Ask anything about your spends…" autocomplete="off" style="flex:1;" />
-          <button class="btn btn-primary" id="runAiAuditBtn" type="button">Send</button>
-        </div>
       </div>
     </section>
 
@@ -793,8 +776,8 @@
     </button>
   </nav>
 
-  <script src="engine.js?v=44"></script>
-  <script src="app.js?v=44"></script>
+  <script src="engine.js?v=45"></script>
+  <script src="app.js?v=45"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});

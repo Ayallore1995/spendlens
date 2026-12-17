@@ -2351,7 +2351,7 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast('Transactions cleared.');
   });
 
-  // AI Spend Coach Tab
+  // AI Export & Prompt Tab (100% Zero-Cloud)
   document.getElementById('openAiAuditBtn')?.addEventListener('click', () => {
     closeInsights();
     switchTab('ai');
@@ -2360,37 +2360,29 @@ document.addEventListener('DOMContentLoaded', () => {
     localStorage.setItem('spendlens_ai_scope', e.target.value);
     renderAiTab();
   });
-  document.getElementById('aiNewChatBtn')?.addEventListener('click', () => {
-    aiChatHistory = [];
-    localStorage.removeItem('spendlens_ai_chat');
-    renderAiChatThread();
-    showToast('Started a fresh conversation.');
-  });
-  document.getElementById('aiClearKeyBtn')?.addEventListener('click', () => {
-    localStorage.removeItem('spendlens_gemini_key');
-    document.getElementById('aiApiKeyInput').value = '';
-    showToast('Removed saved Gemini API key from this device.');
-  });
-  document.getElementById('runAiAuditBtn')?.addEventListener('click', () => sendAiChatMessage());
-  document.getElementById('aiChatInput')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendAiChatMessage(); }
-  });
-  document.getElementById('aiQuickPrompts')?.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-ai-q]');
-    if (!btn) return;
-    sendAiChatMessage(btn.dataset.aiQ);
-  });
-  document.getElementById('copyAiPromptBtn')?.addEventListener('click', copyAiAuditPrompt);
+  document.getElementById('aiContextInput')?.addEventListener('input', debounce(() => {
+    localStorage.setItem('spendlens_ai_context', document.getElementById('aiContextInput').value.trim());
+    renderAiTab();
+  }, 250));
+  document.getElementById('aiOutlierInput')?.addEventListener('input', debounce(() => {
+    localStorage.setItem('spendlens_ai_outlier', document.getElementById('aiOutlierInput').value || '25000');
+    renderAiTab();
+  }, 250));
+  document.getElementById('aiIncludeTxList')?.addEventListener('change', renderAiTab);
+  document.getElementById('downloadAiJsonBtn')?.addEventListener('click', downloadAiJsonExport);
+  document.getElementById('copyAiPromptBtn')?.addEventListener('click', copyAiPowerPrompt);
+  document.getElementById('copyAiInlineBtn')?.addEventListener('click', copyAiInlineAllInOne);
+
+  // Clean up any legacy Gemini API key if previously stored
+  localStorage.removeItem('spendlens_gemini_key');
+  localStorage.removeItem('spendlens_ai_chat');
 
   loadState();
 });
 
 // =========================================================================
-// AI Spend Coach — Multi-Turn Chat (Zero-Cloud Copy Prompt + Opt-in Gemini)
+// Zero-Cloud AI Export (Structured Anonymized JSON + Power Prompt)
 // =========================================================================
-let aiChatHistory = [];
-try { aiChatHistory = JSON.parse(localStorage.getItem('spendlens_ai_chat') || '[]') || []; } catch { aiChatHistory = []; }
-
 function sanitizeLabelForAi(str) {
   return String(str || '')
     .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+/g, '[UPI]')
@@ -2407,37 +2399,214 @@ function getAiScopedTransactions() {
 
   if (scope === 'CURRENT') {
     const lbl = document.getElementById('periodLabel')?.textContent || 'Selected Period';
-    return { txs: lastScoped || [], label: lbl };
+    return { txs: lastScoped || [], label: lbl, slug: lbl.toLowerCase().replace(/[^a-z0-9]+/g, '-') };
   }
   if (scope === 'ALL') {
-    return { txs: all, label: 'All Time' };
+    return { txs: all, label: 'All Time', slug: 'all-time' };
   }
   if (scope === 'THIS_FY') {
     const fyStartY = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
     const from = `${fyStartY}-04-01`;
-    return { txs: all.filter(t => t.date >= from), label: `FY ${fyStartY}–${String(fyStartY + 1).slice(2)}` };
+    return { txs: all.filter(t => t.date >= from), label: `FY ${fyStartY}–${String(fyStartY + 1).slice(2)}`, slug: `fy-${fyStartY}` };
   }
   const monthsBack = scope === 'LAST_3M' ? 3 : scope === 'LAST_6M' ? 6 : 12;
   const start = new Date(now.getFullYear(), now.getMonth() - monthsBack, now.getDate());
   const from = iso(start);
   const label = scope === 'LAST_3M' ? 'Last 3 Months' : scope === 'LAST_6M' ? 'Last 6 Months' : 'Last 12 Months';
-  return { txs: all.filter(t => t.date >= from), label };
+  const slug = scope === 'LAST_3M' ? 'last-3m' : scope === 'LAST_6M' ? 'last-6m' : 'last-12m';
+  return { txs: all.filter(t => t.date >= from), label, slug };
 }
 
-function renderAiChatThread(isThinking = false) {
-  const el = document.getElementById('aiChatThread');
-  if (!el) return;
-  const { label } = getAiScopedTransactions();
-  if (!aiChatHistory.length && !isThinking) {
-    el.innerHTML = `<div class="ai-msg ai-msg-model">Hi! I have your anonymized spend summary for <strong>${escapeHtml(label)}</strong> ready. Tap a quick prompt above or ask me anything about your spending!</div>`;
-    return;
+function buildAiExportData(includeTransactions = true) {
+  const { txs: aiScoped, label: periodLbl, slug } = getAiScopedTransactions();
+  const contextNote = (document.getElementById('aiContextInput')?.value || localStorage.getItem('spendlens_ai_context') || '').trim();
+  const outlierThreshold = Math.max(parseFloat(document.getElementById('aiOutlierInput')?.value ?? localStorage.getItem('spendlens_ai_outlier') ?? 25000) || 0, 0);
+
+  const active = (aiScoped || []).filter(t => !t.duplicateOf);
+  const spends = active.filter(t => t.countsAsSpend);
+  const a = SpendEngine.computeAnalytics(aiScoped, state.wallets);
+
+  const isOneOff = (t) => outlierThreshold > 0 && t.amount > outlierThreshold;
+  const recurringSpends = spends.filter(t => !isOneOff(t));
+  const oneOffSpends = spends.filter(t => isOneOff(t));
+  const recTotal = Math.round(recurringSpends.reduce((s, t) => s + t.amount, 0));
+  const oneOffTotal = Math.round(oneOffSpends.reduce((s, t) => s + t.amount, 0));
+
+  // Weekend vs weekday daily avg (recurring only, so one-offs don't skew)
+  const dayRecMap = {};
+  for (const t of recurringSpends) {
+    if (t.date) dayRecMap[t.date] = (dayRecMap[t.date] || 0) + t.amount;
   }
-  el.innerHTML = aiChatHistory.map(m => `
-    <div class="ai-msg ${m.role === 'user' ? 'ai-msg-user' : 'ai-msg-model'}">
-      ${m.role === 'user' ? escapeHtml(m.text) : renderSafeMarkdown(m.text)}
-    </div>
-  `).join('') + (isThinking ? '<div class="ai-msg ai-msg-model" style="opacity:0.75;">⏳ Thinking…</div>' : '');
-  el.scrollTop = el.scrollHeight;
+  let wkndSum = 0, wkndDays = 0, wkdySum = 0, wkdyDays = 0;
+  for (const [d, amt] of Object.entries(dayRecMap)) {
+    const dow = new Date(d + 'T00:00:00').getDay();
+    if (dow === 0 || dow === 6) { wkndSum += amt; wkndDays++; }
+    else { wkdySum += amt; wkdyDays++; }
+  }
+
+  // Monthly trend with recurring vs one-off and top 3 categories per month
+  const byMonth = {};
+  for (const t of spends) {
+    const ym = (t.date || '').slice(0, 7);
+    if (!ym) continue;
+    if (!byMonth[ym]) byMonth[ym] = { month: ym, recurring_inr: 0, one_off_inr: 0, total_inr: 0, tx_count: 0, _cats: {} };
+    const m = byMonth[ym];
+    if (isOneOff(t)) m.one_off_inr += t.amount;
+    else m.recurring_inr += t.amount;
+    m.total_inr += t.amount;
+    m.tx_count++;
+    m._cats[t.category] = (m._cats[t.category] || 0) + t.amount;
+  }
+  const monthly_trend = Object.values(byMonth)
+    .sort((x, y) => x.month.localeCompare(y.month))
+    .map(m => ({
+      month: m.month,
+      recurring_inr: Math.round(m.recurring_inr),
+      one_off_inr: Math.round(m.one_off_inr),
+      total_inr: Math.round(m.total_inr),
+      tx_count: m.tx_count,
+      top_categories: Object.entries(m._cats).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([c, v]) => ({ category: c, inr: Math.round(v) }))
+    }));
+
+  // Categories breakdown
+  const catMap = {};
+  for (const t of spends) {
+    const c = t.category || 'UNCATEGORIZED';
+    if (!catMap[c]) catMap[c] = { category: c, recurring_inr: 0, one_off_inr: 0, total_inr: 0, tx_count: 0 };
+    if (isOneOff(t)) catMap[c].one_off_inr += t.amount;
+    else catMap[c].recurring_inr += t.amount;
+    catMap[c].total_inr += t.amount;
+    catMap[c].tx_count++;
+  }
+  const categories = Object.values(catMap)
+    .sort((x, y) => y.total_inr - x.total_inr)
+    .map(c => ({
+      ...c,
+      recurring_inr: Math.round(c.recurring_inr),
+      one_off_inr: Math.round(c.one_off_inr),
+      total_inr: Math.round(c.total_inr),
+      share_pct: a.totalSpend ? Number(((c.total_inr / a.totalSpend) * 100).toFixed(1)) : 0
+    }));
+
+  // Top 40 recurring merchants
+  const mMap = {};
+  for (const t of recurringSpends) {
+    const k = sanitizeLabelForAi(t.merchantKey || t.place);
+    if (!mMap[k]) mMap[k] = { merchant: k, category: t.category, total_inr: 0, visits: 0 };
+    mMap[k].total_inr += t.amount;
+    mMap[k].visits++;
+  }
+  const top_recurring_merchants = Object.values(mMap)
+    .sort((x, y) => y.total_inr - x.total_inr)
+    .slice(0, 40)
+    .map(m => ({ ...m, total_inr: Math.round(m.total_inr), avg_ticket_inr: Math.round(m.total_inr / m.visits) }));
+
+  // One-off major spends
+  const one_off_major_spends = oneOffSpends
+    .sort((x, y) => y.amount - x.amount)
+    .map(t => ({ date: t.date, merchant: sanitizeLabelForAi(t.place), category: t.category, amount_inr: Math.round(t.amount) }));
+
+  // Swiggy Food & Instamart item frequencies
+  const itemCounts = {};
+  for (const t of spends) {
+    const rawItems = t.swiggyItems || (t.tags === '#SwiggyReceipt' ? t.note : '');
+    if (!rawItems) continue;
+    const cleaned = rawItems.replace(/^Swiggy.*?:\s*/i, '').replace(/^Items:\s*/i, '');
+    for (const part of cleaned.split(/,\s*/)) {
+      const item = sanitizeLabelForAi(part.replace(/^\d+\s*x\s*/i, '')).slice(0, 56);
+      if (item && item.length >= 3 && !/wallet|receipt|swiggy money|order/i.test(item)) {
+        itemCounts[item] = (itemCounts[item] || 0) + 1;
+      }
+    }
+  }
+  const swiggy_instamart_top_items = Object.entries(itemCounts)
+    .sort((x, y) => y[1] - x[1])
+    .slice(0, 40)
+    .map(([item, count]) => ({ item, count }));
+
+  // Credit cards (anonymized: nickname + bank + milestone progress, NO card digits)
+  const ccSummaries = computeCreditCardSummaries(aiScoped, 0);
+  const credit_cards = ccSummaries.map(c => ({
+    card_name: c.hasNickname ? c.nickname : c.brand.bank + ' Card',
+    bank: c.brand.bank,
+    current_cycle_inr: Math.round(c.billedSpend),
+    milestone_spend_inr: Math.round(c.milestoneSpend),
+    milestone_target_inr: Math.round(c.milestoneTarget || 0),
+    milestone_period: c.milestoneTarget > 0 ? c.milestoneLabel : null
+  }));
+
+  const payload = {
+    meta: {
+      app: 'SpendLens',
+      currency: 'INR',
+      period: periodLbl,
+      exported_at: new Date().toISOString().slice(0, 10),
+      user_life_events_context: contextNote || null,
+      one_off_outlier_threshold_inr: outlierThreshold,
+      privacy_note: 'Anonymized export: card digits, account numbers, UPI handles, and raw emails stripped.'
+    },
+    summary: {
+      total_gross_spend_inr: Math.round(a.totalSpend),
+      splitwise_family_reimbursements_inr: Math.round(a.totalReimbursements),
+      net_personal_spend_inr: Math.round(a.netPersonalSpend),
+      recurring_lifestyle_spend_inr: recTotal,
+      recurring_tx_count: recurringSpends.length,
+      one_off_major_spend_inr: oneOffTotal,
+      one_off_tx_count: oneOffSpends.length,
+      avg_monthly_recurring_inr: monthly_trend.length ? Math.round(recTotal / monthly_trend.length) : recTotal,
+      income_recorded_inr: Math.round(a.totalIncome),
+      sub_500_micro_spend_inr: Math.round(a.sub500Total),
+      sub_500_tx_count: a.sub500Count,
+      avg_weekday_recurring_spend_inr: wkdyDays ? Math.round(wkdySum / wkdyDays) : 0,
+      avg_weekend_recurring_spend_inr: wkndDays ? Math.round(wkndSum / wkndDays) : 0
+    },
+    monthly_trend,
+    categories,
+    top_recurring_merchants,
+    one_off_major_spends,
+    swiggy_instamart_top_items,
+    credit_cards
+  };
+
+  if (includeTransactions) {
+    payload.transactions = spends
+      .sort((x, y) => y.timestamp.localeCompare(x.timestamp))
+      .map(t => {
+        const row = {
+          date: t.date,
+          merchant: sanitizeLabelForAi(t.place),
+          category: t.category,
+          amount_inr: Math.round(t.amount),
+          payment_via: t.bank || 'Other',
+          is_one_off: isOneOff(t)
+        };
+        if (t.swiggyItems) row.items = sanitizeLabelForAi(t.swiggyItems);
+        return row;
+      });
+  }
+
+  return { payload, slug, periodLbl, recTotal, oneOffTotal, recurringCount: recurringSpends.length, oneOffCount: oneOffSpends.length };
+}
+
+function buildPowerPromptText(periodLbl, contextNote, outlierThreshold) {
+  const fmt = SpendEngine.fmtINR;
+  return `I've attached my anonymized SpendLens personal finance JSON for **${periodLbl}** (all amounts in INR ₹).
+
+**My Context / Life Events:**
+${contextNote || 'No special life events noted — treat spikes above the threshold as potential one-offs and verify with me.'}
+
+**How the JSON is structured:**
+- \`summary\`: Overall recurring vs one-off totals (threshold: ${outlierThreshold > 0 ? fmt(outlierThreshold) : 'none'}), reimbursements, micro-spends (<₹500), and weekday vs weekend averages.
+- \`monthly_trend\`: Month-by-month recurring vs one-off spend + top categories.
+- \`categories\`, \`top_recurring_merchants\`, \`one_off_major_spends\`, \`swiggy_instamart_top_items\`, \`credit_cards\`, and \`transactions\`.
+
+**Please analyze this deeply and start a conversation with me:**
+1. **True Monthly Lifestyle Baseline**: Separate my normal recurring monthly burn from major one-off life events (like wedding / house renovation). What is my real monthly baseline?
+2. **Top 5 Money Leaks & Hidden Waste**: Call out exact merchants, categories, frequency, and realistic ₹/month savings — be blunt, not generic.
+3. **Food Delivery vs Groceries & Item Patterns**: Analyze Online Food vs Dining Out vs Groceries (and any repeated Swiggy/Instamart items).
+4. **Behavioral Patterns**: Spot weekend spikes, sub-₹500 micro-spend creep, subscription/recurring leaks, and any categories trending up over time.
+5. **Credit Card & Reward Optimization**: Based on my spend categories and \`credit_cards\` milestones, am I routing spends to the right cards or close to any fee-waiver/milestone targets?
+6. **Interactive Follow-Up**: End with 3 sharp clarifying questions so we can build a realistic next-month budget together.`;
 }
 
 function renderAiTab() {
@@ -2446,271 +2615,83 @@ function renderAiTab() {
   if (scopeSel && savedScope && [...scopeSel.options].some(o => o.value === savedScope)) {
     scopeSel.value = savedScope;
   }
-  const { txs, label } = getAiScopedTransactions();
-  const spendCount = txs.filter(t => !t.duplicateOf && t.countsAsSpend).length;
-  const infoEl = document.getElementById('aiScopeInfo');
-  if (infoEl) infoEl.textContent = `Analyzing: ${label} (${spendCount} spends) • Anonymized`;
-
-  const savedKey = localStorage.getItem('spendlens_gemini_key') || '';
-  const keyEl = document.getElementById('aiApiKeyInput');
-  if (keyEl && !keyEl.value) keyEl.value = savedKey;
   const ctxEl = document.getElementById('aiContextInput');
-  if (ctxEl && !ctxEl.value) ctxEl.value = localStorage.getItem('spendlens_ai_context') || '';
+  if (ctxEl && !ctxEl.dataset.init) {
+    ctxEl.value = localStorage.getItem('spendlens_ai_context') || '';
+    ctxEl.dataset.init = '1';
+  }
   const outEl = document.getElementById('aiOutlierInput');
   if (outEl && !outEl.dataset.init) {
     outEl.value = localStorage.getItem('spendlens_ai_outlier') || '25000';
     outEl.dataset.init = '1';
   }
-  const savedModel = localStorage.getItem('spendlens_ai_model');
-  const modelSel = document.getElementById('aiModelSelect');
-  if (modelSel) {
-    modelSel.value = (savedModel && [...modelSel.options].some(o => o.value === savedModel))
-      ? savedModel
-      : 'gemini-3.5-flash-lite';
-  }
-  const detailsEl = document.getElementById('aiSettingsDetails');
-  if (detailsEl && !detailsEl.dataset.init) {
-    detailsEl.open = !savedKey;
-    detailsEl.dataset.init = '1';
-  }
-  renderAiChatThread(false);
-}
 
-function buildAiAuditPrompt() {
+  const includeTx = document.getElementById('aiIncludeTxList')?.checked ?? true;
+  const { payload, periodLbl, recTotal, oneOffTotal, recurringCount, oneOffCount } = buildAiExportData(includeTx);
   const fmt = SpendEngine.fmtINR;
-  const { txs: aiScoped, label: periodLbl } = getAiScopedTransactions();
-  const contextNote = (document.getElementById('aiContextInput')?.value || '').trim();
-  const outlierThreshold = Math.max(parseFloat(document.getElementById('aiOutlierInput')?.value) || 0, 0);
+  const kb = Math.max(1, Math.round(JSON.stringify(payload).length / 1024));
 
-  const active = (aiScoped || []).filter(t => !t.duplicateOf);
-  const spends = active.filter(t => t.countsAsSpend);
-  const a = SpendEngine.computeAnalytics(aiScoped, state.wallets);
-
-  const recurringSpends = outlierThreshold > 0 ? spends.filter(t => t.amount <= outlierThreshold) : spends;
-  const oneOffSpends = outlierThreshold > 0 ? spends.filter(t => t.amount > outlierThreshold) : [];
-
-  const recTotal = recurringSpends.reduce((s, t) => s + t.amount, 0);
-  const oneOffTotal = oneOffSpends.reduce((s, t) => s + t.amount, 0);
-
-  // Monthly trend (recurring vs one-off)
-  const byMonth = {};
-  for (const t of spends) {
-    const ym = (t.date || '').slice(0, 7);
-    if (!ym) continue;
-    if (!byMonth[ym]) byMonth[ym] = { rec: 0, oneOff: 0, count: 0 };
-    if (outlierThreshold > 0 && t.amount > outlierThreshold) byMonth[ym].oneOff += t.amount;
-    else byMonth[ym].rec += t.amount;
-    byMonth[ym].count++;
+  const statsEl = document.getElementById('aiExportStats');
+  if (statsEl) {
+    statsEl.innerHTML = `<strong>${escapeHtml(periodLbl)}</strong>: ${recurringCount} recurring spends (${fmt(recTotal)}) • ${oneOffCount} one-offs (${fmt(oneOffTotal)}) • JSON size ~<strong>${kb} KB</strong>`;
   }
-  const monthLines = Object.entries(byMonth)
-    .sort((x, y) => x[0].localeCompare(y[0]))
-    .slice(-24)
-    .map(([ym, v]) => `- ${ym}: Recurring ${fmt(v.rec)}${v.oneOff > 0 ? ` | One-offs ${fmt(v.oneOff)}` : ''} (${v.count} txns)`)
-    .join('\n');
-
-  // Category split (recurring vs one-off)
-  const catMap = {};
-  for (const t of spends) {
-    const c = t.category || 'UNCATEGORIZED';
-    if (!catMap[c]) catMap[c] = { rec: 0, oneOff: 0, count: 0 };
-    if (outlierThreshold > 0 && t.amount > outlierThreshold) catMap[c].oneOff += t.amount;
-    else catMap[c].rec += t.amount;
-    catMap[c].count++;
+  const prevEl = document.getElementById('aiPromptPreview');
+  if (prevEl) {
+    prevEl.textContent = buildPowerPromptText(periodLbl, payload.meta.user_life_events_context, payload.meta.one_off_outlier_threshold_inr);
   }
-  const catLines = Object.entries(catMap)
-    .sort((x, y) => (y[1].rec + y[1].oneOff) - (x[1].rec + x[1].oneOff))
-    .map(([c, v]) => `- ${c}: Recurring ${fmt(v.rec)}${v.oneOff > 0 ? ` | One-offs ${fmt(v.oneOff)}` : ''} (${v.count} txns)`)
-    .join('\n');
+}
 
-  // Top 20 recurring merchants
-  const mMap = {};
-  for (const t of recurringSpends) {
-    const k = sanitizeLabelForAi(t.merchantKey || t.place);
-    if (!mMap[k]) mMap[k] = { total: 0, count: 0, cat: t.category };
-    mMap[k].total += t.amount;
-    mMap[k].count++;
-  }
-  const topMerchLines = Object.entries(mMap)
-    .sort((x, y) => y[1].total - x[1].total)
-    .slice(0, 20)
-    .map(([m, v]) => `- ${m} [${v.cat}]: ${fmt(v.total)} (${v.count}x, avg ${fmt(v.total / v.count)})`)
-    .join('\n');
+async function downloadAiJsonExport() {
+  const includeTx = document.getElementById('aiIncludeTxList')?.checked ?? true;
+  const { payload, slug } = buildAiExportData(includeTx);
+  const jsonStr = JSON.stringify(payload, null, 2);
+  const kb = Math.max(1, Math.round(jsonStr.length / 1024));
+  const fileName = `spendlens-ai-${slug}-${new Date().toISOString().slice(0, 10)}.json`;
 
-  // Top 15 one-off big spends
-  const oneOffLines = oneOffSpends
-    .sort((x, y) => y.amount - x.amount)
-    .slice(0, 15)
-    .map(t => `- ${t.date} | ${sanitizeLabelForAi(t.place)} [${t.category}]: ${fmt(t.amount)}`)
-    .join('\n');
-
-  // Itemized Swiggy Food & Instamart highlights (if present)
-  const itemCounts = {};
-  for (const t of spends) {
-    const rawItems = t.swiggyItems || (t.tags === '#SwiggyReceipt' ? t.note : '');
-    if (!rawItems) continue;
-    const cleaned = rawItems.replace(/^Swiggy.*?:\s*/i, '').replace(/^Items:\s*/i, '');
-    for (const part of cleaned.split(/,\s*/)) {
-      const item = sanitizeLabelForAi(part.replace(/^\d+\s*x\s*/i, '')).slice(0, 48);
-      if (item && item.length >= 3 && !/wallet|receipt|swiggy money|order/i.test(item)) {
-        itemCounts[item] = (itemCounts[item] || 0) + 1;
+  const isMobileShare = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  if (isMobileShare && navigator.share && typeof File !== 'undefined') {
+    try {
+      const file = new File([jsonStr], fileName, { type: 'text/plain' });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        await navigator.share({ title: 'SpendLens AI Export', files: [file] });
+        showToast(`Shared ${fileName} (${kb} KB)!`);
+        return;
       }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
     }
   }
-  const topItems = Object.entries(itemCounts)
-    .sort((x, y) => y[1] - x[1])
-    .slice(0, 20)
-    .map(([item, cnt]) => `- ${item} (${cnt}x)`)
-    .join('\n');
 
-  return `You are a sharp, practical Indian personal finance coach auditing my spending data (all figures in INR ₹).
-Analyze the anonymized summary below. Be direct, specific with ₹ numbers, and avoid generic fluff.
-
-PERIOD: ${periodLbl}
-USER CONTEXT / LIFE EVENTS: ${contextNote || 'None provided'}
-ONE-OFF OUTLIER THRESHOLD: ${outlierThreshold > 0 ? fmt(outlierThreshold) : 'Disabled'}
-
-OVERALL SUMMARY:
-- Total Gross Spend: ${fmt(a.totalSpend)} (${spends.length} spends)
-- Net Personal Spend (after Splitwise/family reimbursements of ${fmt(a.totalReimbursements)}): ${fmt(a.netPersonalSpend)}
-- Normal Recurring Spend (<= ${fmt(outlierThreshold)}): ${fmt(recTotal)} (${recurringSpends.length} txns)
-- One-Off / Major Spends (> ${fmt(outlierThreshold)}): ${fmt(oneOffTotal)} (${oneOffSpends.length} txns)
-- Income recorded: ${fmt(a.totalIncome)}
-- Sub-₹500 micro-spends: ${fmt(a.sub500Total)} across ${a.sub500Count} transactions
-
-MONTHLY TREND:
-${monthLines || '- Single month / insufficient data'}
-
-CATEGORY BREAKDOWN (Recurring vs One-Offs):
-${catLines || '- No data'}
-
-TOP 20 RECURRING MERCHANTS:
-${topMerchLines || '- No data'}
-
-${oneOffLines ? `TOP ONE-OFF / MAJOR SPENDS (> ${fmt(outlierThreshold)}):\n${oneOffLines}\n` : ''}
-${topItems ? `FREQUENTLY ORDERED SWIGGY / INSTAMART ITEMS:\n${topItems}\n` : ''}
-
-PLEASE PROVIDE A STRUCTURED AUDIT WITH:
-1. **True Monthly Lifestyle Baseline** (clearly separating my normal recurring spend from one-off life events like wedding/renovation if applicable).
-2. **Top 5 Money Leaks & Waste** (exact merchants/categories, estimated monthly ₹ waste, and realistic ₹ savings).
-3. **Food Delivery, Dining & Groceries Check** (delivery frequency, avg ticket, and any repeated Swiggy/Instamart patterns).
-4. **Hidden Patterns & Blind Spots** (micro-spend creep, weekend spikes, subscriptions, or categories growing over time).
-5. **3 Concrete Action Targets for Next Month** (specific ₹ caps I can actually stick to).`;
+  const blob = new Blob([jsonStr], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  showToast(`Downloaded ${fileName} (${kb} KB)! Attach it in your AI chat.`);
 }
 
-function renderSafeMarkdown(md) {
-  const esc = escapeHtml(md || '');
-  const lines = esc.split(/\r?\n/);
-  let html = '';
-  let inList = false;
-  const fmtInline = (s) => s
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/`([^`]+)`/g, '<code>$1</code>');
-
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line) {
-      if (inList) { html += '</ul>'; inList = false; }
-      continue;
-    }
-    const hMatch = line.match(/^(#{1,4})\s+(.+)$/);
-    if (hMatch) {
-      if (inList) { html += '</ul>'; inList = false; }
-      html += `<h3>${fmtInline(hMatch[2])}</h3>`;
-      continue;
-    }
-    const liMatch = line.match(/^(?:[-*•]|\d+\.)\s+(.+)$/);
-    if (liMatch) {
-      if (!inList) { html += '<ul>'; inList = true; }
-      html += `<li>${fmtInline(liMatch[1])}</li>`;
-      continue;
-    }
-    if (inList) { html += '</ul>'; inList = false; }
-    html += `<p>${fmtInline(line)}</p>`;
-  }
-  if (inList) html += '</ul>';
-  return html;
-}
-
-async function copyAiAuditPrompt() {
-  const context = (document.getElementById('aiContextInput')?.value || '').trim();
-  const outlier = document.getElementById('aiOutlierInput')?.value || '25000';
-  localStorage.setItem('spendlens_ai_context', context);
-  localStorage.setItem('spendlens_ai_outlier', outlier);
-  const prompt = buildAiAuditPrompt();
+async function copyAiPowerPrompt() {
+  const { payload, periodLbl } = buildAiExportData(false);
+  const prompt = buildPowerPromptText(periodLbl, payload.meta.user_life_events_context, payload.meta.one_off_outlier_threshold_inr);
   try {
     await navigator.clipboard.writeText(prompt);
-    showToast('Copied anonymized AI audit prompt! Paste into Gemini or ChatGPT.');
+    showToast('Copied Power Prompt! Paste it alongside your JSON file.');
   } catch {
-    showToast('Clipboard blocked — try running directly with your Gemini API key.');
+    showToast('Could not access clipboard — expand Preview Power Prompt to copy.');
   }
 }
 
-async function sendAiChatMessage(presetText = '') {
-  const inputEl = document.getElementById('aiChatInput');
-  const userText = (presetText || inputEl?.value || '').trim();
-  if (!userText) return;
-
-  const key = (document.getElementById('aiApiKeyInput')?.value || '').trim();
-  const model = document.getElementById('aiModelSelect')?.value || 'gemini-3.5-flash-lite';
-  const context = (document.getElementById('aiContextInput')?.value || '').trim();
-  const outlier = document.getElementById('aiOutlierInput')?.value || '25000';
-
-  if (!key) {
-    const det = document.getElementById('aiSettingsDetails');
-    if (det) det.open = true;
-    showToast('Paste your Gemini API key in Settings above (or use Copy Prompt).');
-    return;
-  }
-
-  localStorage.setItem('spendlens_gemini_key', key);
-  localStorage.setItem('spendlens_ai_context', context);
-  localStorage.setItem('spendlens_ai_outlier', outlier);
-  localStorage.setItem('spendlens_ai_model', model);
-  const det = document.getElementById('aiSettingsDetails');
-  if (det) det.open = false;
-
-  if (inputEl && !presetText) inputEl.value = '';
-  aiChatHistory.push({ role: 'user', text: userText });
-  if (aiChatHistory.length > 24) aiChatHistory = aiChatHistory.slice(-24);
-  renderAiChatThread(true);
-
-  const btn = document.getElementById('runAiAuditBtn');
-  btn.disabled = true;
-  btn.textContent = '…';
-
+async function copyAiInlineAllInOne() {
+  const { payload, periodLbl } = buildAiExportData(false); // compact summary without raw tx array so it fits any paste box cleanly
+  const prompt = buildPowerPromptText(periodLbl, payload.meta.user_life_events_context, payload.meta.one_off_outlier_threshold_inr)
+    + `\n\n\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``;
   try {
-    const systemData = buildAiAuditPrompt().replace(/PLEASE PROVIDE A STRUCTURED AUDIT WITH:[\s\S]*$/, 'Answer the user\'s questions conversationally, concisely, and specifically using exact ₹ numbers from the data above. Use short bullets and bold key numbers.');
-    const contents = aiChatHistory.map(m => ({
-      role: m.role === 'user' ? 'user' : 'model',
-      parts: [{ text: m.text }]
-    }));
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: systemData }] },
-        contents,
-        generationConfig: { temperature: 0.4, maxOutputTokens: 1600 }
-      })
-    });
-    const data = await resp.json();
-    if (!resp.ok || data.error) {
-      throw new Error(data.error?.message || `HTTP ${resp.status}`);
-    }
-    const text = data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('\n').trim();
-    if (!text) throw new Error('Empty response from Gemini.');
-
-    aiChatHistory.push({ role: 'model', text });
-    localStorage.setItem('spendlens_ai_chat', JSON.stringify(aiChatHistory));
-    renderAiChatThread(false);
-  } catch (err) {
-    aiChatHistory.push({ role: 'model', text: `**Error:** ${err.message || err}` });
-    renderAiChatThread(false);
-    showToast(`AI error: ${err.message || err}`);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Send';
+    await navigator.clipboard.writeText(prompt);
+    showToast('Copied Prompt + Compact JSON! Paste directly into any AI chat.');
+  } catch {
+    showToast('Clipboard blocked — use Download JSON instead.');
   }
 }
 

@@ -779,7 +779,7 @@ body.mobile-view #quickImportBtn { display: none; }
 
 body.mobile-view .bottom-nav {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   position: fixed;
   left: 0;
   right: 0;
@@ -1392,8 +1392,23 @@ body.mobile-view .cc-list {
 }
 
 body.mobile-view .bnav-btn {
-  padding: 5px 2px;
-  font-size: 10px;
+  padding: 4px 1px;
+  font-size: 9.5px;
+  gap: 1px;
+}
+
+body.mobile-view .bnav-ico {
+  font-size: 16px;
+}
+
+.ai-stats-pill {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 11px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 8px;
 }
 
 
