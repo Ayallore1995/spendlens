@@ -1223,6 +1223,27 @@ body.mobile-view .cc-list {
   flex-shrink: 0;
 }
 
+.nav-back-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  font-size: 17px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  flex-shrink: 0;
+}
+.nav-back-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+
 
 
 

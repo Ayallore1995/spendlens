@@ -99,6 +99,7 @@ let selectedDrilldownCategory = null;
 let lastAnalytics = null;
 let lastScoped = [];
 let activeTab = 'overview';
+let navHistory = [];
 let dirtyTabs = new Set(['overview', 'breakdown', 'transactions', 'wallets', 'rules']);
 let txRenderLimit = 50;
 let merchantRenderLimit = 40;
@@ -465,7 +466,71 @@ function showToast(msg) {
   showToast._t = setTimeout(() => el.classList.remove('show'), 3200);
 }
 
-function switchTab(tabName) {
+function captureNavSnapshot() {
+  return {
+    tab: activeTab,
+    periodVal: document.getElementById('monthFilter')?.value || 'ALL',
+    dateFrom: document.getElementById('dateFrom')?.value || '',
+    dateTo: document.getElementById('dateTo')?.value || '',
+    search: document.getElementById('searchInput')?.value || '',
+    kind: document.getElementById('kindFilter')?.value || 'ALL',
+    category: document.getElementById('categoryFilter')?.value || 'ALL',
+    bank: document.getElementById('bankFilter')?.value || 'ALL',
+    scrollY: window.scrollY || 0
+  };
+}
+
+function updateBackBtnVisibility() {
+  const btn = document.getElementById('navBackBtn');
+  if (btn) btn.style.display = navHistory.length > 0 ? 'inline-flex' : 'none';
+}
+
+function pushNavHistory() {
+  const snap = captureNavSnapshot();
+  const prev = navHistory[navHistory.length - 1];
+  if (prev && prev.tab === snap.tab && prev.periodVal === snap.periodVal &&
+      prev.search === snap.search && prev.category === snap.category &&
+      prev.bank === snap.bank && prev.kind === snap.kind) {
+    return;
+  }
+  navHistory.push(snap);
+  if (navHistory.length > 30) navHistory.shift();
+  updateBackBtnVisibility();
+  try { history.pushState({ spendLensNav: true }, ''); } catch (_) {}
+}
+
+function goBack(fromPopstate = false) {
+  // 1. If any modal is open, close the topmost open modal first
+  const openModals = [...document.querySelectorAll('.modal-backdrop.open')];
+  if (openModals.length > 0) {
+    openModals[openModals.length - 1].classList.remove('open');
+    return;
+  }
+  // 2. Otherwise pop the last screen + filter snapshot
+  const snap = navHistory.pop();
+  updateBackBtnVisibility();
+  if (!snap) return;
+
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  setVal('dateFrom', snap.dateFrom);
+  setVal('dateTo', snap.dateTo);
+  setVal('monthFilter', snap.periodVal);
+  const pLbl = document.getElementById('periodLabel');
+  if (pLbl) pLbl.textContent = formatPeriodLabel(snap.periodVal);
+  setVal('searchInput', snap.search);
+  setVal('kindFilter', snap.kind);
+  setVal('categoryFilter', snap.category);
+  setVal('bankFilter', snap.bank);
+
+  switchTab(snap.tab, { skipHistory: true });
+  renderAll();
+  setTimeout(() => window.scrollTo({ top: snap.scrollY || 0, behavior: 'instant' }), 0);
+}
+
+function switchTab(tabName, opts = {}) {
+  if (!opts.skipHistory && tabName !== activeTab) {
+    pushNavHistory();
+  }
   activeTab = tabName;
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
   document.querySelectorAll('.bnav-btn').forEach(b => {
@@ -750,42 +815,47 @@ function closeInsights() {
 }
 
 function filterByCategory(cat) {
+  pushNavHistory();
   document.getElementById('categoryFilter').value = cat;
   document.getElementById('kindFilter').value = 'SPEND';
-  switchTab('transactions');
+  switchTab('transactions', { skipHistory: true });
   renderTransactions(getScopedTransactions());
 }
 
 function filterByBank(bank) {
+  pushNavHistory();
   document.getElementById('bankFilter').value = bank;
   document.getElementById('kindFilter').value = 'SPEND';
-  switchTab('transactions');
+  switchTab('transactions', { skipHistory: true });
   renderTransactions(getScopedTransactions());
 }
 
 function filterByMerchant(merchant) {
+  pushNavHistory();
   document.getElementById('searchInput').value = merchant;
   document.getElementById('kindFilter').value = 'SPEND';
   document.getElementById('categoryFilter').value = 'ALL';
   document.getElementById('bankFilter').value = 'ALL';
-  switchTab('transactions');
+  switchTab('transactions', { skipHistory: true });
   renderTransactions(getScopedTransactions());
 }
 
 function filterByDay(dateStr) {
+  pushNavHistory();
   document.getElementById('searchInput').value = '';
   document.getElementById('kindFilter').value = 'SPEND';
   document.getElementById('categoryFilter').value = 'ALL';
   document.getElementById('bankFilter').value = 'ALL';
-  switchTab('transactions');
+  switchTab('transactions', { skipHistory: true });
   // Put date into search? Search checks place/account/category/note, so let's also allow date in search!
   document.getElementById('searchInput').value = dateStr;
   renderTransactions(getScopedTransactions());
 }
 
 function openCategoryInBreakdown(cat) {
+  pushNavHistory();
   selectedDrilldownCategory = cat;
-  switchTab('breakdown');
+  switchTab('breakdown', { skipHistory: true });
   if (lastAnalytics) renderBreakdown(lastAnalytics);
 }
 
@@ -1194,6 +1264,7 @@ function getMilestoneRange(period, annivMonth = 1, stmtDay = null, offset = 0) {
 }
 
 function filterByCard(last4OrAcct, fromDate = '', toDate = '') {
+  pushNavHistory();
   document.getElementById('searchInput').value = last4OrAcct;
   document.getElementById('kindFilter').value = 'ALL';
   document.getElementById('categoryFilter').value = 'ALL';
@@ -1204,7 +1275,7 @@ function filterByCard(last4OrAcct, fromDate = '', toDate = '') {
     document.getElementById('monthFilter').value = 'CUSTOM';
     document.getElementById('periodLabel').textContent = formatPeriodLabel('CUSTOM');
   }
-  switchTab('transactions');
+  switchTab('transactions', { skipHistory: true });
   renderAll();
 }
 
@@ -2100,10 +2171,12 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast(`Added ${SpendEngine.fmtINR(tx.amount)} (${tx.place}) from email!`);
   });
 
-  // Category Colors Modal
+  // Category Colors Modal + In-app Back button + Android hardware Back support
   document.getElementById('catColorsCloseBtn')?.addEventListener('click', () => document.getElementById('catColorsModal').classList.remove('open'));
   document.getElementById('catColorsDoneBtn')?.addEventListener('click', () => document.getElementById('catColorsModal').classList.remove('open'));
   document.getElementById('catColorsResetBtn')?.addEventListener('click', resetCategoryColors);
+  document.getElementById('navBackBtn')?.addEventListener('click', () => goBack(false));
+  window.addEventListener('popstate', () => goBack(true));
 
   // Backup (strips secret sync token; uses text/plain for Android Web Share to prevent 0-byte files!)
   document.getElementById('exportBackupBtn').addEventListener('click', async () => {
