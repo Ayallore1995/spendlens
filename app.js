@@ -96,6 +96,7 @@ let ccPeriodOffset = 0; // 0 = current, -1 = previous cycle/year, -2 = 2 ago, et
 
 let editingTxId = null;
 let selectedDrilldownCategory = null;
+let drilldownViewMode = 'tx'; // 'tx' (all transactions) | 'merchants'
 let lastAnalytics = null;
 let lastScoped = [];
 let activeTab = 'overview';
@@ -950,43 +951,75 @@ function renderBreakdown(a) {
     </div>
   `).join('') || '<p style="color:var(--muted);font-size:13px;">No spend data yet.</p>';
 
-  // 2. Category Drilldown Panel
+  // 2. Category Drilldown Panel (defaults to showing ALL transactions in that category!)
   const ddTitle = document.getElementById('drilldownTitle');
   const ddBtn = document.getElementById('drilldownViewTxBtn');
   const ddBody = document.getElementById('drilldownBody');
   if (selectedDrilldownCategory && a.categoryDetails[selectedDrilldownCategory]) {
     const det = a.categoryDetails[selectedDrilldownCategory];
-    ddTitle.textContent = `${selectedDrilldownCategory} — ${fmt(det.total)} (${det.count} txns)`;
+    const catColor = getCategoryColor(selectedDrilldownCategory);
+    ddTitle.textContent = `${selectedDrilldownCategory} — ${fmt(det.total)} (${det.count})`;
     ddBtn.style.display = 'inline-block';
+    ddBtn.textContent = 'Open in Spends →';
     ddBtn.onclick = () => filterByCategory(selectedDrilldownCategory);
 
     const mList = Object.values(det.merchants).sort((x, y) => y.amount - x.amount);
     const maxM = mList[0]?.amount || 1;
+    const catTxs = (lastScoped || [])
+      .filter(t => !t.duplicateOf && t.countsAsSpend && t.category === selectedDrilldownCategory)
+      .sort((x, y) => y.timestamp.localeCompare(x.timestamp));
+
     const bankChips = Object.entries(det.banks)
       .sort((x, y) => y[1] - x[1])
       .map(([b, amt]) => `<span class="kpi-badge badge-muted" style="margin-right:5px;">${escapeHtml(b)}: ${fmt(amt)}</span>`)
       .join('');
 
-    ddBody.innerHTML = `
-      <div style="margin-bottom:12px;">${bankChips}</div>
-      <div class="bar-list">
-        ${mList.slice(0, 8).map(m => `
-          <div class="bar-item" onclick="filterByMerchant('${escapeJs(m.merchant)}')">
-            <div class="bar-row">
-              <span class="bar-label">${escapeHtml(m.merchant)} <span style="color:var(--muted);font-weight:400;">(${m.count}x)</span></span>
-              <span class="bar-val">${fmt(m.amount)}</span>
-            </div>
-            <div class="bar-track">
-              <div class="bar-fill" style="width:${(m.amount / maxM) * 100}%;background:${getCategoryColor(selectedDrilldownCategory)};"></div>
-            </div>
-          </div>
-        `).join('')}
+    const toggleHtml = `
+      <div class="cc-mode-pills" style="margin-bottom:10px;">
+        <button class="cc-pill ${drilldownViewMode === 'tx' ? 'active' : ''}" onclick="setDrilldownMode('tx')">Transactions (${catTxs.length})</button>
+        <button class="cc-pill ${drilldownViewMode === 'merchants' ? 'active' : ''}" onclick="setDrilldownMode('merchants')">By Merchant (${mList.length})</button>
       </div>
+    `;
+
+    const contentHtml = drilldownViewMode === 'tx'
+      ? `<div class="mini-tx-list" style="max-height:420px;overflow-y:auto;padding-right:2px;">
+          ${catTxs.map(t => `
+            <div class="mini-tx" style="border-left:3.5px solid ${catColor};padding-left:10px;" onclick="openEditModal('${t.id}')">
+              <div class="mini-tx-left">
+                <div class="mini-tx-name">${escapeHtml(t.place)}</div>
+                <div class="mini-tx-meta">
+                  <span>${t.date.slice(5)} ${escapeHtml(t.timeDisplay)}</span>
+                  <span>•</span>
+                  <span>${escapeHtml(t.account)}</span>
+                </div>
+              </div>
+              <div class="mini-tx-amt">${fmt(t.amount)}</div>
+            </div>
+          `).join('') || '<p style="color:var(--muted);font-size:12.5px;">No transactions in this category.</p>'}
+        </div>`
+      : `<div class="bar-list">
+          ${mList.slice(0, 12).map(m => `
+            <div class="bar-item" onclick="filterByMerchant('${escapeJs(m.merchant)}')">
+              <div class="bar-row">
+                <span class="bar-label">${escapeHtml(m.merchant)} <span style="color:var(--muted);font-weight:400;">(${m.count}x)</span></span>
+                <span class="bar-val">${fmt(m.amount)}</span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" style="width:${(m.amount / maxM) * 100}%;background:${catColor};"></div>
+              </div>
+            </div>
+          `).join('')}
+        </div>`;
+
+    ddBody.innerHTML = `
+      <div style="margin-bottom:10px;">${bankChips}</div>
+      ${toggleHtml}
+      ${contentHtml}
     `;
   } else {
     ddTitle.textContent = 'Category Drilldown';
     ddBtn.style.display = 'none';
-    ddBody.innerHTML = 'Import transactions to inspect merchants inside each category.';
+    ddBody.innerHTML = 'Tap any category above to see all its transactions.';
   }
 
   // 3. Daily Spend Timeline
@@ -1030,9 +1063,19 @@ function renderBreakdown(a) {
   renderMerchantsLeaderboard();
 }
 
+function setDrilldownMode(mode) {
+  drilldownViewMode = mode;
+  if (lastAnalytics) renderBreakdown(lastAnalytics);
+}
+
 function selectDrilldown(cat) {
   selectedDrilldownCategory = cat;
+  drilldownViewMode = 'tx';
   if (lastAnalytics) renderBreakdown(lastAnalytics);
+  const ddCard = document.getElementById('drilldownTitle')?.closest('.card');
+  if (ddCard && document.body.classList.contains('mobile-view')) {
+    ddCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
 }
 
 function renderMerchantsLeaderboard() {
