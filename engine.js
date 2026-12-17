@@ -585,16 +585,27 @@ const SpendEngine = (() => {
   // Classification, CC-Bill Pairing, Transfer Pairing, Wallet Ledger & Dedupe
   // =========================================================================
   function classifyAll(transactions, { rules = DEFAULT_RULES, merchantMemory = {}, wallets = DEFAULT_WALLETS, ownerName = '' } = {}) {
-    const sortedRules = [...rules].sort((a, b) => (b.priority || 0) - (a.priority || 0));
+    // Pre-compile regexes ONCE (avoids 30,000+ RegExp allocations on multi-year histories)
+    const sortedRules = [...rules]
+      .sort((a, b) => (b.priority || 0) - (a.priority || 0))
+      .map(r => {
+        let compiled = null;
+        if (r.isRegex) {
+          try { compiled = new RegExp(r.pattern, 'i'); } catch { compiled = null; }
+        }
+        return { ...r, _re: compiled, _patUpper: (r.pattern || '').toUpperCase() };
+      });
+    const familyRules = sortedRules.filter(r => r.familyMember && r._re);
     const walletMap = Object.fromEntries(wallets.map(w => [w.id, w]));
     const ownerTokens = ownerName
       .toUpperCase()
       .split(/\s+/)
       .filter(t => t.length >= 3);
 
-    // Clone & reset derived fields (preserving manualOverride)
+    // Clone & precompute integer day number ONCE (eliminates millions of Date allocations)
     const list = transactions.map(t => ({
       ...t,
+      _dayNum: t.date ? Math.floor(Date.parse(t.date + 'T00:00:00Z') / 86400000) : 0,
       flags: [],
       duplicateOf: null
     }));
@@ -657,7 +668,7 @@ const SpendEngine = (() => {
           continue;
         }
         // Check if inbound CR is from a Family / Splitwise member (reimbursement!)
-        const famRule = sortedRules.find(r => r.familyMember && new RegExp(r.pattern, 'i').test(placeUpper));
+        const famRule = familyRules.find(r => r._re.test(placeUpper));
         if (famRule) {
           tx.kind = 'reimbursement';
           tx.category = 'FAMILY & SPLITWISE';
@@ -697,16 +708,7 @@ const SpendEngine = (() => {
       let matchedRule = null;
       for (const rule of sortedRules) {
         const hay = rule.matchField === 'account' ? acctUpper : placeUpper;
-        let hit = false;
-        try {
-          if (rule.isRegex) {
-            hit = new RegExp(rule.pattern, 'i').test(hay);
-          } else {
-            hit = hay.includes((rule.pattern || '').toUpperCase());
-          }
-        } catch {
-          hit = false;
-        }
+        const hit = rule.isRegex ? (rule._re ? rule._re.test(hay) : false) : hay.includes(rule._patUpper);
         if (hit) {
           matchedRule = rule;
           break;
@@ -768,19 +770,20 @@ const SpendEngine = (() => {
       }
     }
 
-    // Pass 2: Pair matching for CC Bill Payments & Self-Transfers (catches Axio bugs!)
-    // Example: HDFC debit 9475 DR 149,998 (PZHDFCC11473565) <-> HDFC credit 6621 CR 149,998 (CREDIT CARD BILL PAYMENT)
-    for (let i = 0; i < list.length; i++) {
-      const a = list[i];
+    // Pass 2: O(N) Amount-indexed pair matching for CC Bill Payments & Self-Transfers
+    const crByPaise = new Map();
+    for (const b of list) {
+      if (b.drcr !== 'CR') continue;
+      const key = Math.round(b.amount * 100);
+      if (!crByPaise.has(key)) crByPaise.set(key, []);
+      crByPaise.get(key).push(b);
+    }
+    for (const a of list) {
       if (a.drcr !== 'DR' || a.manualOverride) continue;
-      for (let j = 0; j < list.length; j++) {
-        if (i === j) continue;
-        const b = list[j];
-        if (b.drcr !== 'CR') continue;
-        if (Math.abs(a.amount - b.amount) > 0.01) continue;
-        const dayDiff = Math.abs(daysBetween(a.date, b.date));
-        if (dayDiff > 2) continue;
-
+      const candidates = crByPaise.get(Math.round(a.amount * 100));
+      if (!candidates) continue;
+      for (const b of candidates) {
+        if (Math.abs(a._dayNum - b._dayNum) > 2) continue;
         if (b.kind === 'cc_bill' || /credit/i.test(b.account)) {
           if (a.kind !== 'cc_bill') {
             a.kind = 'cc_bill';
@@ -801,67 +804,76 @@ const SpendEngine = (() => {
       }
     }
 
-    // Pass 3: Duplicate Detection & Swiggy Receipt Enrichment
-    // Sort Axio first, then bank Gmail alerts, then Swiggy order receipts last so receipts enrich existing txns
+    // Pass 3: O(N) Amount-bucketed Duplicate Detection & Swiggy Receipt Enrichment
     const sourceOrder = (t) => (t.source === 'axio' ? 0 : t.isSwiggyReceipt ? 2 : 1);
     const ordered = [...list].sort((a, b) => sourceOrder(a) - sourceOrder(b));
-    const seen = [];
+    const seenByRupee = new Map(); // bucket by rounded integer rupee for O(1) lookup (supports ±₹1.50 Swiggy rounding)
     for (const tx of ordered) {
+      const rKey = Math.round(tx.amount);
+      const buckets = tx.isSwiggyReceipt ? [rKey - 1, rKey, rKey + 1] : [rKey];
       let dupMatch = null;
-      for (const prev of seen) {
-        if (prev.duplicateOf) continue;
-        if (prev.drcr !== tx.drcr) continue;
 
-        const dDiff = Math.abs(daysBetween(prev.date, tx.date));
+      outer:
+      for (const bk of buckets) {
+        const prevList = seenByRupee.get(bk);
+        if (!prevList) continue;
+        for (const prev of prevList) {
+          if (prev.duplicateOf) continue;
+          if (prev.drcr !== tx.drcr) continue;
+          const dDiff = Math.abs(prev._dayNum - tx._dayNum);
 
-        // 3a. Swiggy Receipt Enrichment: match against Swiggy / Swiggy Money txn within ±1 day & ₹1.50 rounding
-        if (tx.isSwiggyReceipt && dDiff <= 1 && Math.abs(prev.amount - tx.amount) <= 1.5 &&
-            (/SWIGGY|INSTAMART/i.test(prev.place) || prev.walletId === 'swiggy_money')) {
-          dupMatch = prev;
-          tx.duplicateOf = prev.id;
-          if (!prev.sources.includes('gmail')) prev.sources.push('gmail');
-          if (!prev.manualOverride) {
-            prev.category = tx.swiggyType === 'instamart' ? 'GROCERIES' : 'ONLINE FOOD';
+          // 3a. Swiggy Receipt Enrichment
+          if (tx.isSwiggyReceipt && dDiff <= 1 && Math.abs(prev.amount - tx.amount) <= 1.5 &&
+              (/SWIGGY|INSTAMART/i.test(prev.place) || prev.walletId === 'swiggy_money')) {
+            dupMatch = prev;
+            tx.duplicateOf = prev.id;
+            if (!prev.sources.includes('gmail')) prev.sources.push('gmail');
+            if (!prev.manualOverride) {
+              prev.category = tx.swiggyType === 'instamart' ? 'GROCERIES' : 'ONLINE FOOD';
+            }
+            if (tx.swiggyType === 'instamart') {
+              prev.place = 'SWIGGY INSTAMART';
+              prev.merchantKey = 'SWIGGY INSTAMART';
+            } else if (tx.swiggyRestaurant) {
+              prev.place = `SWIGGY — ${tx.swiggyRestaurant.toUpperCase()}`;
+              prev.merchantKey = prev.place;
+            }
+            const detailLine = tx.swiggyItems ? `Items: ${tx.swiggyItems}` : (tx.swiggyRestaurant ? `Restaurant: ${tx.swiggyRestaurant}` : 'Verified via Swiggy receipt');
+            prev.kindReason = detailLine;
+            prev.note = detailLine;
+            const badge = tx.swiggyType === 'instamart' ? 'Receipt: Instamart' : 'Receipt: Food';
+            if (!prev.flags.includes(badge)) prev.flags.push(badge);
+            break outer;
           }
-          if (tx.swiggyType === 'instamart') {
-            prev.place = 'SWIGGY INSTAMART';
-            prev.merchantKey = 'SWIGGY INSTAMART';
-          } else if (tx.swiggyRestaurant) {
-            prev.place = `SWIGGY — ${tx.swiggyRestaurant.toUpperCase()}`;
-            prev.merchantKey = prev.place;
-          }
-          const detailLine = tx.swiggyItems ? `Items: ${tx.swiggyItems}` : (tx.swiggyRestaurant ? `Restaurant: ${tx.swiggyRestaurant}` : 'Verified via Swiggy receipt');
-          prev.kindReason = detailLine;
-          prev.note = detailLine;
-          const badge = tx.swiggyType === 'instamart' ? 'Receipt: Instamart' : 'Receipt: Food';
-          if (!prev.flags.includes(badge)) prev.flags.push(badge);
-          break;
-        }
 
-        if (Math.abs(prev.amount - tx.amount) > 0.01) continue;
+          if (Math.abs(prev.amount - tx.amount) > 0.01) continue;
 
-        // 3b. Cross-source duplicate (Axio + Gmail): same date & exact amount (even if Amazon Pay UPI <-> DCB bank)
-        const sameBankOrMerch = prev.bank === tx.bank || prev.merchantKey === tx.merchantKey;
-        const exactSameDayAmt = dDiff === 0 && (prev.walletId === 'amazon_pay' || tx.walletId === 'amazon_pay' || sameBankOrMerch);
-        if (prev.source !== tx.source && ((dDiff <= 1 && sameBankOrMerch) || exactSameDayAmt)) {
-          dupMatch = prev;
-          tx.duplicateOf = prev.id;
-          tx.flags.push('Merged duplicate (Axio + Gmail)');
-          if (!prev.sources.includes(tx.source)) prev.sources.push(tx.source);
-          // Enrich Axio's cryptic VPA/note with cleaner Gmail merchant name if helpful
-          if (tx.source === 'gmail' && tx.place && prev.place.includes('@') && !tx.place.includes('@')) {
-            prev.note = prev.note ? `${prev.note} • ${tx.place}` : tx.place;
+          // 3b. Cross-source duplicate (Axio + Gmail)
+          const sameBankOrMerch = prev.bank === tx.bank || prev.merchantKey === tx.merchantKey;
+          const exactSameDayAmt = dDiff === 0 && (prev.walletId === 'amazon_pay' || tx.walletId === 'amazon_pay' || sameBankOrMerch);
+          if (prev.source !== tx.source && ((dDiff <= 1 && sameBankOrMerch) || exactSameDayAmt)) {
+            dupMatch = prev;
+            tx.duplicateOf = prev.id;
+            tx.flags.push('Merged duplicate (Axio + Gmail)');
+            if (!prev.sources.includes(tx.source)) prev.sources.push(tx.source);
+            if (tx.source === 'gmail' && tx.place && prev.place.includes('@') && !tx.place.includes('@')) {
+              prev.note = prev.note ? `${prev.note} • ${tx.place}` : tx.place;
+            }
+            break outer;
           }
-          break;
-        }
-        // 3c. Same-minute exact duplicate in same source (e.g. Axio logged GYFTR twice at 17:02)
-        if (prev.source === tx.source && prev.date === tx.date && prev.time === tx.time &&
-            prev.merchantKey === tx.merchantKey && prev.account === tx.account) {
-          tx.flags.push('Possible duplicate (same minute)');
-          prev.flags.push('Possible duplicate (same minute)');
+
+          // 3c. Same-minute exact duplicate in same source
+          if (prev.source === tx.source && prev.date === tx.date && prev.time === tx.time &&
+              prev.merchantKey === tx.merchantKey && prev.account === tx.account) {
+            if (!tx.flags.includes('Possible duplicate (same minute)')) tx.flags.push('Possible duplicate (same minute)');
+            if (!prev.flags.includes('Possible duplicate (same minute)')) prev.flags.push('Possible duplicate (same minute)');
+          }
         }
       }
-      if (!dupMatch) seen.push(tx);
+      if (!dupMatch) {
+        if (!seenByRupee.has(rKey)) seenByRupee.set(rKey, []);
+        seenByRupee.get(rKey).push(tx);
+      }
     }
 
     // Pass 4: Determine whether each tx counts toward real spend

@@ -19,10 +19,20 @@ let state = {
 let editingTxId = null;
 let selectedDrilldownCategory = null;
 let lastAnalytics = null;
+let lastScoped = [];
+let activeTab = 'overview';
+let dirtyTabs = new Set(['overview', 'breakdown', 'transactions', 'wallets', 'rules']);
+let txRenderLimit = 50;
+let merchantRenderLimit = 40;
 let hasInitializedPeriod = false;
 let pickerYear = String(new Date().getFullYear());
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const CHART_COLORS = ['#6c8cff', '#34d399', '#c084fc', '#fbbf24', '#f87171', '#38bdf8', '#fb923c', '#a3e635', '#f472b6', '#2dd4bf'];
+
+function debounce(fn, ms = 150) {
+  let t;
+  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+}
 
 function loadState() {
   try {
@@ -264,12 +274,14 @@ function showToast(msg) {
 }
 
 function switchTab(tabName) {
+  activeTab = tabName;
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
   document.querySelectorAll('.bnav-btn').forEach(b => {
     const isSetup = (tabName === 'import' || tabName === 'rules') && b.dataset.group === 'setup';
     b.classList.toggle('active', b.dataset.tab === tabName || isSetup);
   });
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === `tab-${tabName}`));
+  renderActiveTabIfDirty();
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
@@ -393,16 +405,23 @@ function populateMonthFilter() {
 }
 
 function renderAll() {
-  const scoped = getScopedTransactions();
-  const analytics = SpendEngine.computeAnalytics(scoped, state.wallets);
-  lastAnalytics = analytics;
-  document.getElementById('txCountBadge').textContent = scoped.length ? `(${scoped.length})` : '';
+  lastScoped = getScopedTransactions();
+  lastAnalytics = SpendEngine.computeAnalytics(lastScoped, state.wallets);
+  txRenderLimit = 50;
+  merchantRenderLimit = 40;
+  document.getElementById('txCountBadge').textContent = lastScoped.length ? `(${lastScoped.length})` : '';
+  dirtyTabs = new Set(['overview', 'breakdown', 'transactions', 'wallets', 'rules']);
+  renderActiveTabIfDirty();
+}
 
-  renderOverview(scoped, analytics);
-  renderBreakdown(analytics);
-  renderTransactions(scoped);
-  renderWallets(analytics);
-  renderRulesAndMemory();
+function renderActiveTabIfDirty() {
+  if (!dirtyTabs.has(activeTab) || !lastAnalytics) return;
+  dirtyTabs.delete(activeTab);
+  if (activeTab === 'overview') renderOverview(lastScoped, lastAnalytics);
+  else if (activeTab === 'breakdown') renderBreakdown(lastAnalytics);
+  else if (activeTab === 'transactions') renderTransactions(lastScoped);
+  else if (activeTab === 'wallets') renderWallets(lastAnalytics);
+  else if (activeTab === 'rules') renderRulesAndMemory();
 }
 
 // =========================================================================
@@ -519,10 +538,19 @@ function renderOverview(scoped, a) {
   // Top Merchants
   document.getElementById('topMerchantsBody').innerHTML = a.topMerchants.map(m => `
     <tr style="cursor:pointer;" onclick="filterByMerchant('${escapeJs(m.merchant)}')">
-      <td class="mob-primary"><strong>${escapeHtml(m.merchant)}</strong></td>
-      <td data-label="Category"><span class="kpi-badge badge-muted">${escapeHtml(m.category)}</span></td>
-      <td data-label="Txns">${m.count}</td>
-      <td data-label="Total" class="amt">${fmt(m.amount)}</td>
+      <td class="mob-primary">
+        <div class="mob-row1">
+          <strong class="mob-merchant">${escapeHtml(m.merchant)}</strong>
+          <span class="mob-amt">${fmt(m.amount)}</span>
+        </div>
+        <div class="mob-row2">
+          <span>${m.count} txn${m.count > 1 ? 's' : ''}</span>
+          <span class="kpi-badge badge-muted">${escapeHtml(m.category)}</span>
+        </div>
+      </td>
+      <td class="desk-only"><span class="kpi-badge badge-muted">${escapeHtml(m.category)}</span></td>
+      <td class="desk-only">${m.count}</td>
+      <td class="desk-only amt">${fmt(m.amount)}</td>
     </tr>
   `).join('') || '<tr><td colspan="4" style="color:var(--muted);text-align:center;">No merchants yet.</td></tr>';
 }
@@ -716,17 +744,31 @@ function renderMerchantsLeaderboard() {
     })
     .sort((a, b) => (b[sortBy] || 0) - (a[sortBy] || 0));
 
-  document.getElementById('allMerchantsBody').innerHTML = list.map(m => `
+  const visible = list.slice(0, merchantRenderLimit);
+  const moreRow = list.length > merchantRenderLimit
+    ? `<tr><td colspan="7" style="text-align:center;padding:12px;"><button class="btn btn-sm" onclick="merchantRenderLimit += 50; renderMerchantsLeaderboard();">Show more (${visible.length} of ${list.length})</button></td></tr>`
+    : '';
+
+  document.getElementById('allMerchantsBody').innerHTML = visible.map(m => `
     <tr style="cursor:pointer;" onclick="filterByMerchant('${escapeJs(m.merchant)}')">
-      <td class="mob-primary"><strong>${escapeHtml(m.merchant)}</strong></td>
-      <td data-label="Category"><span class="kpi-badge badge-blue">${escapeHtml(m.category)}</span></td>
-      <td data-label="Paid Via" style="font-size:12px;color:var(--muted);">${escapeHtml(m.banks.join(', '))}</td>
-      <td data-label="Visits">${m.count}</td>
-      <td data-label="Avg" class="amt">${fmt(m.avg)}</td>
-      <td data-label="Total" class="amt">${fmt(m.amount)}</td>
-      <td data-label="Share" class="amt" style="color:var(--muted);">${m.pct.toFixed(1)}%</td>
+      <td class="mob-primary">
+        <div class="mob-row1">
+          <strong class="mob-merchant">${escapeHtml(m.merchant)}</strong>
+          <span class="mob-amt">${fmt(m.amount)}</span>
+        </div>
+        <div class="mob-row2">
+          <span>${m.count} visits • avg ${fmt(m.avg)} • ${m.pct.toFixed(1)}%</span>
+          <span class="kpi-badge badge-blue">${escapeHtml(m.category)}</span>
+        </div>
+      </td>
+      <td class="desk-only"><span class="kpi-badge badge-blue">${escapeHtml(m.category)}</span></td>
+      <td class="desk-only" style="font-size:12px;color:var(--muted);">${escapeHtml(m.banks.join(', '))}</td>
+      <td class="desk-only">${m.count}</td>
+      <td class="desk-only amt">${fmt(m.avg)}</td>
+      <td class="desk-only amt">${fmt(m.amount)}</td>
+      <td class="desk-only amt" style="color:var(--muted);">${m.pct.toFixed(1)}%</td>
     </tr>
-  `).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:20px;">No merchants match.</td></tr>';
+  `).join('') + moreRow || '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:20px;">No merchants match.</td></tr>';
 }
 
 // =========================================================================
@@ -778,36 +820,47 @@ function renderTransactions(scoped) {
     return b.timestamp.localeCompare(a.timestamp);
   });
 
+  const visibleTx = filtered.slice(0, txRenderLimit);
+  const moreTxRow = filtered.length > txRenderLimit
+    ? `<tr><td colspan="7" style="text-align:center;padding:12px;"><button class="btn" onclick="txRenderLimit += 50; renderTransactions(lastScoped);">Load 50 more (showing ${visibleTx.length} of ${filtered.length})</button></td></tr>`
+    : '';
+
   const tbody = document.getElementById('txTableBody');
-  tbody.innerHTML = filtered.map(t => {
+  tbody.innerHTML = visibleTx.map(t => {
     const statusBadge = getStatusBadge(t);
     const flagsHtml = t.flags.map(f => `<span class="kpi-badge badge-amber" style="margin-left:4px;">${escapeHtml(f)}</span>`).join('');
     const srcBadge = t.sources.includes('gmail')
       ? `<span class="kpi-badge badge-purple" style="margin-left:4px;">Gmail</span>`
       : '';
+    const subNote = t.kindReason || t.note || '';
+    const amtFormatted = `${t.drcr === 'CR' ? '+' : ''}${SpendEngine.fmtINR(t.amount)}`;
     return `
-      <tr class="${t.countsAsSpend ? '' : 'excluded-row'}">
-        <td data-label="Date" style="white-space:nowrap;">
-          <div>${t.date} <span style="font-size:11px;color:var(--muted);">${escapeHtml(t.timeDisplay)}</span></div>
+      <tr class="${t.countsAsSpend ? '' : 'excluded-row'} tx-row" onclick="if(document.body.classList.contains('mobile-view')) openEditModal('${t.id}')">
+        <td class="desk-only" style="white-space:nowrap;">
+          <div>${t.date}</div>
+          <div style="font-size:11px;color:var(--muted);">${escapeHtml(t.timeDisplay)}</div>
         </td>
         <td class="mob-primary">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
-            <div><strong>${escapeHtml(t.place)}</strong>${srcBadge}${flagsHtml}</div>
+          <div class="mob-row1">
+            <div class="mob-merchant"><strong>${escapeHtml(t.place)}</strong>${srcBadge}${flagsHtml}</div>
+            <span class="mob-amt ${t.drcr === 'CR' ? 'amt-cr' : ''}">${amtFormatted}</span>
           </div>
-          <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">${escapeHtml(t.kindReason || t.note || '')}</div>
+          <div class="mob-row2">
+            <span class="mob-meta">${t.date.slice(5)} • ${escapeHtml(t.account)}</span>
+            <span class="kpi-badge badge-blue">${escapeHtml(t.category)}</span>
+          </div>
+          ${subNote ? `<div class="mob-note">${escapeHtml(subNote)}</div>` : ''}
         </td>
-        <td data-label="Account">${escapeHtml(t.account)}</td>
-        <td data-label="Category"><span class="kpi-badge badge-blue">${escapeHtml(t.category)}</span></td>
-        <td data-label="Type">${statusBadge}</td>
-        <td data-label="Amount" class="amt ${t.drcr === 'CR' ? 'amt-cr' : ''}">
-          ${t.drcr === 'CR' ? '+' : ''}${SpendEngine.fmtINR(t.amount)}
-        </td>
-        <td data-label="">
-          <button class="btn btn-sm" onclick="openEditModal('${t.id}')">Edit</button>
+        <td class="desk-only">${escapeHtml(t.account)}</td>
+        <td class="desk-only"><span class="kpi-badge badge-blue">${escapeHtml(t.category)}</span></td>
+        <td class="desk-only">${statusBadge}</td>
+        <td class="desk-only amt ${t.drcr === 'CR' ? 'amt-cr' : ''}">${amtFormatted}</td>
+        <td class="desk-only">
+          <button class="btn btn-sm" onclick="event.stopPropagation(); openEditModal('${t.id}')">Edit</button>
         </td>
       </tr>
     `;
-  }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">No matching transactions.</td></tr>';
+  }).join('') + moreTxRow || '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">No matching transactions.</td></tr>';
 }
 
 function getStatusBadge(t) {
@@ -1184,9 +1237,10 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('dateFrom').addEventListener('change', renderAll);
   document.getElementById('dateTo').addEventListener('change', renderAll);
 
-  ['searchInput', 'kindFilter', 'categoryFilter', 'bankFilter', 'sourceFilter', 'amountFilter', 'txSort'].forEach(id => {
-    document.getElementById(id).addEventListener('input', () => renderTransactions(getScopedTransactions()));
-    document.getElementById(id).addEventListener('change', () => renderTransactions(getScopedTransactions()));
+  const debouncedTxRender = debounce(() => { txRenderLimit = 50; renderTransactions(lastScoped); }, 150);
+  document.getElementById('searchInput').addEventListener('input', debouncedTxRender);
+  ['kindFilter', 'categoryFilter', 'bankFilter', 'sourceFilter', 'amountFilter', 'txSort'].forEach(id => {
+    document.getElementById(id).addEventListener('change', () => { txRenderLimit = 50; renderTransactions(lastScoped); });
   });
 
   document.getElementById('resetTxFiltersBtn').addEventListener('click', () => {
@@ -1197,12 +1251,14 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('sourceFilter').value = 'ALL';
     document.getElementById('amountFilter').value = 'ALL';
     document.getElementById('txSort').value = 'DATE_DESC';
-    renderTransactions(getScopedTransactions());
+    txRenderLimit = 50;
+    renderTransactions(lastScoped);
   });
 
-  ['merchantSearch', 'merchantCatFilter', 'merchantSort'].forEach(id => {
-    document.getElementById(id).addEventListener('input', renderMerchantsLeaderboard);
-    document.getElementById(id).addEventListener('change', renderMerchantsLeaderboard);
+  const debouncedMerchRender = debounce(() => { merchantRenderLimit = 40; renderMerchantsLeaderboard(); }, 150);
+  document.getElementById('merchantSearch').addEventListener('input', debouncedMerchRender);
+  ['merchantCatFilter', 'merchantSort'].forEach(id => {
+    document.getElementById(id).addEventListener('change', () => { merchantRenderLimit = 40; renderMerchantsLeaderboard(); });
   });
 
   // Edit modal

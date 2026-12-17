@@ -26,6 +26,8 @@ body {
   color: var(--text);
   line-height: 1.5;
   min-height: 100vh;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 
 .app-shell {
@@ -653,13 +655,18 @@ body.mobile-view .bottom-nav {
 
 body.mobile-view .toast { bottom: 74px; right: 12px; left: 12px; text-align: center; }
 
+/* Compact 2-line native mobile card layout (hidden on desktop) */
+.mob-amt, .mob-row2 { display: none; }
+.mob-note { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+
 body.mobile-view header.topbar {
-  gap: 10px;
-  padding-bottom: 12px;
-  margin-bottom: 12px;
+  gap: 8px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
 }
-body.mobile-view .brand h1 { font-size: 17px; }
-body.mobile-view .brand span { font-size: 11px; }
+body.mobile-view .brand-logo { width: 30px; height: 30px; font-size: 15px; border-radius: 8px; }
+body.mobile-view .brand h1 { font-size: 16px; }
+body.mobile-view .brand span { display: none; }
 body.mobile-view .topbar-controls {
   width: 100%;
   display: grid;
@@ -667,9 +674,10 @@ body.mobile-view .topbar-controls {
   gap: 6px;
 }
 body.mobile-view .month-stepper { width: 100%; }
-body.mobile-view .topbar-controls #monthFilter { width: 100%; min-width: 0; flex: 1; }
+body.mobile-view .period-pill-btn { flex: 1; min-width: 0; padding: 8px 8px; font-size: 13px; }
 body.mobile-view .topbar-controls #customDateWrap { grid-column: 1 / -1; }
 body.mobile-view .topbar-controls .btn { padding: 8px 10px; font-size: 12.5px; white-space: nowrap; }
+body.mobile-view input, body.mobile-view select { font-size: 15px; }
 
 body.mobile-view #toggleFiltersBtn { display: inline-block; }
 body.mobile-view #txFilterDrawer { display: none; }
@@ -706,7 +714,7 @@ body.mobile-view .card { padding: 13px; }
 body.mobile-view .filter-bar select,
 body.mobile-view .filter-bar button { width: 100%; padding: 9px 10px; font-size: 13px; }
 
-/* Convert wide tables into readable stacked cards in Mobile Mode */
+/* Convert wide tables into sleek 2-line native cards in Mobile Mode */
 body.mobile-view .table-wrap {
   border: none;
   background: transparent;
@@ -715,48 +723,59 @@ body.mobile-view .table-wrap {
 body.mobile-view table,
 body.mobile-view thead,
 body.mobile-view tbody,
-body.mobile-view th,
-body.mobile-view td,
-body.mobile-view tr {
+body.mobile-view tr,
+body.mobile-view td {
   display: block;
 }
-body.mobile-view thead { display: none; }
+body.mobile-view thead,
+body.mobile-view .desk-only { display: none !important; }
 body.mobile-view tr {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 11px;
-  padding: 11px 13px;
-  margin-bottom: 9px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
 }
-body.mobile-view tr.excluded-row { opacity: 0.72; }
-body.mobile-view td {
-  border: none;
-  padding: 2px 0;
+body.mobile-view tr.tx-row { cursor: pointer; }
+body.mobile-view tr.tx-row:active { background: var(--surface-2); }
+body.mobile-view tr.excluded-row { opacity: 0.65; }
+body.mobile-view td { border: none; padding: 0; }
+body.mobile-view .mob-row1 {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+body.mobile-view .mob-merchant {
+  font-size: 13.5px;
+  line-height: 1.3;
+  min-width: 0;
+  word-break: break-word;
+}
+body.mobile-view .mob-amt {
+  display: inline-block;
+  font-size: 14.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+body.mobile-view .mob-row2 {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  text-align: left;
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
 }
-body.mobile-view td::before {
-  content: attr(data-label);
+body.mobile-view .mob-note {
   font-size: 11px;
   color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  flex-shrink: 0;
-}
-body.mobile-view td[data-label=""]::before { display: none; }
-body.mobile-view td.mob-primary {
-  display: block;
-  padding-bottom: 6px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid rgba(42, 48, 66, 0.55);
-}
-body.mobile-view td.mob-primary::before { display: none; }
-body.mobile-view td.amt {
-  font-size: 15px;
-  text-align: right;
+  margin-top: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 body.mobile-view .btn-sm { padding: 6px 12px; font-size: 12.5px; }
 
