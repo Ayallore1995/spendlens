@@ -1760,21 +1760,50 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast(`Added ${SpendEngine.fmtINR(tx.amount)} (${tx.place}) from email!`);
   });
 
-  // Backup (strips secret sync token so exported files never leak credentials)
-  document.getElementById('exportBackupBtn').addEventListener('click', () => {
+  // Backup (strips secret sync token; uses Android Web Share / clipboard fallback for APK WebView!)
+  document.getElementById('exportBackupBtn').addEventListener('click', async () => {
     const safeBackup = {
       ownerName: state.ownerName,
       rawTransactions: state.rawTransactions,
       rules: state.rules,
       merchantMemory: state.merchantMemory,
       wallets: state.wallets,
-      creditCards: state.creditCards
+      creditCards: state.creditCards,
+      hiddenCards: state.hiddenCards
     };
-    const blob = new Blob([JSON.stringify(safeBackup, null, 2)], { type: 'application/json' });
+    const jsonStr = JSON.stringify(safeBackup, null, 2);
+    const fileName = `spendlens_backup_${new Date().toISOString().slice(0, 10)}.json`;
+
+    // 1. Mobile / Android APK: try native Share Sheet with file
+    try {
+      const file = new File([jsonStr], fileName, { type: 'application/json' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ title: 'SpendLens Backup', files: [file] });
+        showToast('Backup shared!');
+        return;
+      }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+    }
+
+    // 2. Mobile WebView fallback (when blob download isn't supported): share text or copy to clipboard
+    if (/Android|iPhone|iPad/i.test(navigator.userAgent) && window.Capacitor) {
+      try {
+        await navigator.clipboard.writeText(jsonStr);
+        showToast('Backup JSON copied to clipboard! Paste into Notes/Drive to save.');
+        return;
+      } catch {}
+    }
+
+    // 3. Desktop & standard mobile browsers: direct file download
+    const blob = new Blob([jsonStr], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `spendlens_backup_${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = fileName;
+    document.body.appendChild(a);
     a.click();
+    a.remove();
+    showToast('Backup downloaded!');
   });
 
   document.getElementById('reclassifyAllBtn').addEventListener('click', () => {
