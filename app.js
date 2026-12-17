@@ -15,8 +15,80 @@ let state = {
   wallets: [...SpendEngine.DEFAULT_WALLETS],
   creditCards: {}, // { "HDFC credit 6621": { stmtDay: 12, dueDay: 2, limit: 50000 } }
   hiddenCards: [], // last-4 suffixes of closed/debit/extra cards to hide
+  categoryColors: {}, // { "GROCERIES": "#22c55e", ... }
   syncConfig: { url: DEFAULT_SYNC_URL, token: '', days: 14, autoSync: false, lastSyncedAt: '' }
 };
+
+const DEFAULT_CATEGORY_COLORS = {
+  'GROCERIES': '#22c55e',
+  'ONLINE FOOD': '#f97316',
+  'RESTAURANTS & DINING': '#ef4444',
+  'FAMILY & SPLITWISE': '#ec4899',
+  'SHOPPING': '#a855f7',
+  'CAB / AUTO / COMMUTE': '#eab308',
+  'PLANE / BUS / TRAIN': '#0ea5e9',
+  'HEALTH': '#14b8a6',
+  'HOUSE BILLS': '#6366f1',
+  'BILLS & UTILITIES': '#3b82f6',
+  'ENTERTAINMENT': '#f43f5e',
+  'HOBBY': '#84cc16',
+  'SUBSCRIPTIONS': '#8b5cf6',
+  'PERSONAL CARE': '#fb7185',
+  'CASH / ATM': '#94a3b8',
+  'EDUCATION': '#06b6d4',
+  'GIFTS': '#f59e0b',
+  'UNCATEGORIZED': '#64748b'
+};
+
+function getCategoryColor(cat) {
+  const key = (cat || 'UNCATEGORIZED').toUpperCase();
+  if (state.categoryColors && state.categoryColors[key]) return state.categoryColors[key];
+  if (DEFAULT_CATEGORY_COLORS[key]) return DEFAULT_CATEGORY_COLORS[key];
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = ((h << 5) - h + key.charCodeAt(i)) | 0;
+  return CHART_COLORS[Math.abs(h) % CHART_COLORS.length];
+}
+
+function catBadgeHtml(cat) {
+  const c = getCategoryColor(cat);
+  return `<span class="kpi-badge cat-pill" style="background:${c}22;color:${c};border:1px solid ${c}44;">${escapeHtml(cat)}</span>`;
+}
+
+function openCatColorsModal() {
+  const allCats = new Set([
+    ...SpendEngine.DEFAULT_CATEGORIES,
+    ...(state.transactions || []).map(t => t.category).filter(Boolean)
+  ]);
+  const sorted = [...allCats].sort((a, b) => a.localeCompare(b));
+  document.getElementById('catColorsList').innerHTML = sorted.map(cat => {
+    const col = getCategoryColor(cat);
+    return `
+      <div class="cat-color-row">
+        ${catBadgeHtml(cat)}
+        <input type="color" class="cat-color-swatch" value="${col}" onchange="setCategoryColor('${escapeJs(cat)}', this.value)" title="Pick color for ${escapeHtml(cat)}" />
+      </div>
+    `;
+  }).join('');
+  document.getElementById('catColorsModal').classList.add('open');
+}
+
+function setCategoryColor(cat, hex) {
+  const key = (cat || '').toUpperCase();
+  if (!key || !/^#[0-9a-f]{6}$/i.test(hex)) return;
+  if (!state.categoryColors) state.categoryColors = {};
+  state.categoryColors[key] = hex;
+  saveState();
+  openCatColorsModal();
+  renderAll();
+}
+
+function resetCategoryColors() {
+  state.categoryColors = {};
+  saveState();
+  openCatColorsModal();
+  renderAll();
+  showToast('Reset category colors to defaults.');
+}
 
 let editingCardKey = null;
 let ccViewMode = localStorage.getItem('spendlens_cc_mode') || 'cycle';
@@ -69,6 +141,7 @@ function loadState() {
         : [...SpendEngine.DEFAULT_WALLETS];
       state.creditCards = parsed.creditCards || {};
       state.hiddenCards = Array.isArray(parsed.hiddenCards) ? parsed.hiddenCards : [];
+      state.categoryColors = parsed.categoryColors || {};
       state.syncConfig = { url: DEFAULT_SYNC_URL, token: '', days: 14, autoSync: false, lastSyncedAt: '', ...(parsed.syncConfig || {}) };
       if (!state.syncConfig.url) state.syncConfig.url = DEFAULT_SYNC_URL;
     }
@@ -92,6 +165,7 @@ function saveState() {
       wallets: state.wallets,
       creditCards: state.creditCards,
       hiddenCards: state.hiddenCards,
+      categoryColors: state.categoryColors,
       syncConfig: state.syncConfig
     }));
   } catch (e) {
@@ -604,7 +678,7 @@ function renderOverview(scoped, a) {
       <div class="mini-tx-left">
         <div class="mini-tx-name">${escapeHtml(t.place)}</div>
         <div class="mini-tx-meta">
-          <span class="mini-tx-cat">${escapeHtml(t.category)}</span>
+          <span class="mini-tx-cat" style="color:${getCategoryColor(t.category)};">${escapeHtml(t.category)}</span>
           <span>•</span>
           <span>${t.date.slice(5)} ${escapeHtml(t.timeDisplay)}</span>
         </div>
@@ -657,16 +731,15 @@ function renderOverview(scoped, a) {
     `Sub-₹500: ${fmt(a.sub500Total)} (${a.sub500Count} txns) • Excluded CC Bills: ${fmt(a.totalExcludedCC)} • Transfers: ${fmt(a.totalExcludedTransfers)}`;
 
   // Tight Category Bars (top 6 on Home)
-  const catColors = ['#6c8cff', '#34d399', '#c084fc', '#fbbf24', '#f87171', '#38bdf8', '#fb923c', '#a3e635'];
   const maxCat = a.byCategory[0]?.amount || 1;
-  document.getElementById('categoryBars').innerHTML = a.byCategory.slice(0, 6).map((c, idx) => `
+  document.getElementById('categoryBars').innerHTML = a.byCategory.slice(0, 6).map((c) => `
     <div class="bar-item" onclick="filterByCategory('${escapeJs(c.category)}')">
       <div class="bar-row">
         <span class="bar-label">${escapeHtml(c.category)}</span>
         <span class="bar-val">${fmt(c.amount)} (${c.pct.toFixed(0)}%)</span>
       </div>
       <div class="bar-track">
-        <div class="bar-fill" style="width:${(c.amount / maxCat) * 100}%;background:${catColors[idx % catColors.length]};"></div>
+        <div class="bar-fill" style="width:${(c.amount / maxCat) * 100}%;background:${getCategoryColor(c.category)};"></div>
       </div>
     </div>
   `).join('') || '<p style="color:var(--muted);font-size:13px;">No spend data.</p>';
@@ -732,10 +805,10 @@ function renderBreakdown(a) {
   const r = 74;
   const c = 2 * Math.PI * r;
   let offset = 0;
-  const circles = cats.map((item, idx) => {
+  const circles = cats.map((item) => {
     const frac = a.totalSpend ? item.amount / a.totalSpend : 0;
     const dash = Math.max(frac * c, 0);
-    const color = CHART_COLORS[idx % CHART_COLORS.length];
+    const color = getCategoryColor(item.category);
     const active = item.category === selectedDrilldownCategory;
     const el = `<circle cx="105" cy="105" r="${r}" fill="none" stroke="${color}" stroke-width="${active ? 30 : 24}"
       stroke-dasharray="${dash} ${c - dash}" stroke-dashoffset="${-offset}"
@@ -755,10 +828,10 @@ function renderBreakdown(a) {
     </div>
   `;
 
-  document.getElementById('donutLegend').innerHTML = cats.map((item, idx) => `
+  document.getElementById('donutLegend').innerHTML = cats.map((item) => `
     <div class="legend-row ${item.category === selectedDrilldownCategory ? 'active' : ''}" onclick="selectDrilldown('${escapeJs(item.category)}')">
       <div class="legend-left">
-        <span class="legend-dot" style="background:${CHART_COLORS[idx % CHART_COLORS.length]};"></span>
+        <span class="legend-dot" style="background:${getCategoryColor(item.category)};"></span>
         <span class="legend-name">${escapeHtml(item.category)}</span>
       </div>
       <span style="white-space:nowrap;color:var(--muted);">${fmt(item.amount)} (${item.pct.toFixed(1)}%)</span>
@@ -792,7 +865,7 @@ function renderBreakdown(a) {
               <span class="bar-val">${fmt(m.amount)}</span>
             </div>
             <div class="bar-track">
-              <div class="bar-fill" style="width:${(m.amount / maxM) * 100}%;"></div>
+              <div class="bar-fill" style="width:${(m.amount / maxM) * 100}%;background:${getCategoryColor(selectedDrilldownCategory)};"></div>
             </div>
           </div>
         `).join('')}
@@ -879,10 +952,10 @@ function renderMerchantsLeaderboard() {
         </div>
         <div class="mob-row2">
           <span>${m.count} visits • avg ${fmt(m.avg)} • ${m.pct.toFixed(1)}%</span>
-          <span class="kpi-badge badge-blue">${escapeHtml(m.category)}</span>
+          ${catBadgeHtml(m.category)}
         </div>
       </td>
-      <td class="desk-only"><span class="kpi-badge badge-blue">${escapeHtml(m.category)}</span></td>
+      <td class="desk-only">${catBadgeHtml(m.category)}</td>
       <td class="desk-only" style="font-size:12px;color:var(--muted);">${escapeHtml(m.banks.join(', '))}</td>
       <td class="desk-only">${m.count}</td>
       <td class="desk-only amt">${fmt(m.avg)}</td>
@@ -968,12 +1041,12 @@ function renderTransactions(scoped) {
           </div>
           <div class="mob-row2">
             <span class="mob-meta">${t.date.slice(5)} ${escapeHtml(t.timeDisplay)}</span>
-            <span class="kpi-badge badge-blue">${escapeHtml(t.category)}</span>
+            ${catBadgeHtml(t.category)}
           </div>
           ${subNote ? `<div class="mob-note">${escapeHtml(subNote)}</div>` : ''}
         </td>
         <td class="desk-only">${escapeHtml(t.account)}</td>
-        <td class="desk-only"><span class="kpi-badge badge-blue">${escapeHtml(t.category)}</span></td>
+        <td class="desk-only">${catBadgeHtml(t.category)}</td>
         <td class="desk-only">${statusBadge}</td>
         <td class="desk-only amt ${t.drcr === 'CR' ? 'amt-cr' : ''}">${amtFormatted}</td>
         <td class="desk-only">
@@ -1494,7 +1567,7 @@ function renderRulesAndMemory() {
     <tr>
       <td><strong>${escapeHtml(r.name)}</strong></td>
       <td><code>${escapeHtml(r.pattern)}</code></td>
-      <td><span class="kpi-badge badge-blue">${escapeHtml(r.category)}</span> <span style="font-size:11px;color:var(--muted);">(${escapeHtml(r.actionKind)})</span></td>
+      <td>${catBadgeHtml(r.category)} <span style="font-size:11px;color:var(--muted);">(${escapeHtml(r.actionKind)})</span></td>
       <td><button class="btn btn-sm btn-danger" onclick="deleteRule('${r.id}')">×</button></td>
     </tr>
   `).join('');
@@ -1504,7 +1577,7 @@ function renderRulesAndMemory() {
     ? memEntries.map(([k, v]) => `
         <tr>
           <td><strong>${escapeHtml(k)}</strong></td>
-          <td><span class="kpi-badge badge-green">${escapeHtml(v.category)}</span> <span style="font-size:11px;color:var(--muted);">(${escapeHtml(v.kind)})</span></td>
+          <td>${catBadgeHtml(v.category)} <span style="font-size:11px;color:var(--muted);">(${escapeHtml(v.kind)})</span></td>
           <td><button class="btn btn-sm btn-danger" onclick="deleteMemory('${escapeJs(k)}')">×</button></td>
         </tr>
       `).join('')
@@ -1620,6 +1693,7 @@ function handleFiles(files) {
             state.wallets = data.wallets || state.wallets;
             if (data.creditCards) state.creditCards = data.creditCards;
             if (Array.isArray(data.hiddenCards)) state.hiddenCards = data.hiddenCards;
+            if (data.categoryColors) state.categoryColors = data.categoryColors;
             const res = mergeRawTransactions(data.rawTransactions);
             importedCount += res.added;
             skippedDups += res.skipped;
@@ -2026,6 +2100,11 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast(`Added ${SpendEngine.fmtINR(tx.amount)} (${tx.place}) from email!`);
   });
 
+  // Category Colors Modal
+  document.getElementById('catColorsCloseBtn')?.addEventListener('click', () => document.getElementById('catColorsModal').classList.remove('open'));
+  document.getElementById('catColorsDoneBtn')?.addEventListener('click', () => document.getElementById('catColorsModal').classList.remove('open'));
+  document.getElementById('catColorsResetBtn')?.addEventListener('click', resetCategoryColors);
+
   // Backup (strips secret sync token; uses text/plain for Android Web Share to prevent 0-byte files!)
   document.getElementById('exportBackupBtn').addEventListener('click', async () => {
     const safeBackup = {
@@ -2035,7 +2114,8 @@ document.addEventListener('DOMContentLoaded', () => {
       merchantMemory: state.merchantMemory,
       wallets: state.wallets,
       creditCards: state.creditCards,
-      hiddenCards: state.hiddenCards
+      hiddenCards: state.hiddenCards,
+      categoryColors: state.categoryColors
     };
     const jsonStr = JSON.stringify(safeBackup, null, 2);
     const kb = Math.max(1, Math.round(jsonStr.length / 1024));

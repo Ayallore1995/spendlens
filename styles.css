@@ -1187,5 +1187,42 @@ body.mobile-view .cc-list {
   border-color: var(--accent);
 }
 
+/* =========================================================================
+   CATEGORY COLOR CODING & PICKER MODAL
+   ========================================================================= */
+.cat-pill {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.cat-color-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+.cat-color-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.cat-color-swatch {
+  width: 32px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+
 
 
