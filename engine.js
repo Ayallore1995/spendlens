@@ -53,6 +53,7 @@ const SpendEngine = (() => {
   const DEFAULT_RULES = [
     // PayZapp / CRED / CC Bill Payments (covers all 8 banks' PZ* billpay codes)
     { id: 'r_pz_cc', name: 'PayZapp CC Bill Payment', matchField: 'place', pattern: '^PZ[A-Z0-9\\s]*?(CC|CREDIT|BILL|HDFC|ICICI|AXIS|SBI|HSBC|BOB|AU)', isRegex: true, actionKind: 'cc_bill', category: 'CC BILL PAYMENT', priority: 100 },
+    { id: 'r_bank_notice', name: 'Bank Policy / Info Notice (Exclude)', matchField: 'place', pattern: 'IMPORTANT INFORMATION|IMPORTANT UPDATE|IMPORTANT NOTICE|REVISION IN|TERMS AND CONDITIONS|SCHEDULE OF CHARGES|LOUNGE ACCESS|MILESTONE BENEFIT', isRegex: true, actionKind: 'verification', category: 'BANK NOTICE', priority: 100 },
     { id: 'r_cc_bill_txt', name: 'Credit Card Bill Payment', matchField: 'place', pattern: 'CREDIT CARD BILL PAYMENT|CRED CLUB|CHEQ|CC BILL', isRegex: true, actionKind: 'cc_bill', category: 'CC BILL PAYMENT', priority: 99 },
 
     // Gift card / voucher portals -> Wallet Top-up
@@ -344,8 +345,8 @@ const SpendEngine = (() => {
       return null;
     }
 
-    // 2. Reject failed payments, low-balance reminders, OTP, statements, loans, limits, offers
-    if (/(otp|one time password|verification code|statement|e-statement|newsletter|pre-approved|loan|smartemi|credit limit|limit increase|minimum amount due|total amount due|bill is generated|bill due|payment due|payment reminder|reward points|cashback offer|wishlist savings|offers for|kyc|auto-pay mandate|e-mandate|standing instruction|login alert|password)/i.test(subjLower)) {
+    // 2. Reject failed payments, low-balance reminders, OTP, statements, loans, limits, offers, policy notices
+    if (/(otp|one time password|verification code|statement|e-statement|newsletter|pre-approved|loan|smartemi|credit limit|limit increase|minimum amount due|total amount due|bill is generated|bill due|payment due|payment reminder|reward points|cashback offer|wishlist savings|offers for|kyc|auto-pay mandate|e-mandate|standing instruction|login alert|password|important information|important update|important notice|revision in|changes to|terms and conditions|most important terms|mitc|schedule of charges|lounge access|milestone benefit|welcome benefit|feature update)/i.test(subjLower)) {
       return null;
     }
     if (/(has failed|payment failed|transaction failed|declined|pre-approved loan|personal loan up to|loan on credit card|credit limit enhancement|minimum amount due|total amount due|statement for the period|download your statement|is below inr|eligible for conversion|eligible loan amount)/i.test(lower)) {
