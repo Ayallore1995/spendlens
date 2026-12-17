@@ -204,3 +204,122 @@ function doGet(e) {
       .setMimeType(ContentService.MimeType.JSON);
   }
 }
+
+// =========================================================================
+// 4. Daily Google Calendar Reminders for Credit Card Bills
+//    - Add "https://www.googleapis.com/auth/calendar.events" to appsscript.json
+//    - Attach `checkCreditCardBillsForCalendar` to a Daily 9am-10am Trigger!
+// =========================================================================
+function parseIndianDateStr(str) {
+  if (!str) return null;
+  const m1 = str.match(/(\d{1,2})[\s\-\/]+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s,\-\/]+(\d{2,4})/i);
+  if (m1) {
+    const months = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+    const yr = m1[3].length === 2 ? 2000 + parseInt(m1[3], 10) : parseInt(m1[3], 10);
+    return new Date(yr, months[m1[2].slice(0, 3).toLowerCase()], parseInt(m1[1], 10));
+  }
+  const m2 = str.match(/(\d{1,2})[\-\/](\d{1,2})[\-\/](\d{2,4})/);
+  if (m2) {
+    const yr = m2[3].length === 2 ? 2000 + parseInt(m2[3], 10) : parseInt(m2[3], 10);
+    return new Date(yr, parseInt(m2[2], 10) - 1, parseInt(m2[1], 10));
+  }
+  return null;
+}
+
+function checkCreditCardBillsForCalendar() {
+  const cal = CalendarApp.getDefaultCalendar();
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const props = PropertiesService.getScriptProperties();
+
+  // 1. Find CC bill payments in last 25 days so we know which cards are already PAID
+  const paidCards = new Set();
+  const payQ = 'from:(bank.in OR sbicard OR bobcard OR hdfcbank OR icicibank OR axisbank OR hsbc) ("credit card bill payment" OR "payment received" OR "PZ HDFC CC BILLPAY" OR "PZCREDITCARD") newer_than:25d';
+  const payList = Gmail.Users.Messages.list('me', { q: payQ, maxResults: 40 }).messages || [];
+  for (const m of payList) {
+    const full = fetchMessageWithRetry(m.id);
+    if (!full) continue;
+    const body = extractBody(full.payload) || full.snippet || '';
+    const cardM = body.match(/(?:card|ending(?:\s+in|\s+with)?|xx+|\*\*)\s*(?:no\.?\s*)?(?:xx+|x+|\*)?(\d{4})/i);
+    if (cardM) paidCards.add(cardM[1]);
+    Utilities.sleep(100);
+  }
+
+  // 2. Find CC Statement / Bill Due emails in last 35 days
+  const stmtQ = 'from:(bank.in OR sbicard OR bobcard OR bobfinancial OR hdfcbank OR icicibank OR axisbank OR hsbc) ("Due Date" OR "Total Amount Due") (Statement OR Bill) -from:(mailers OR offers OR marketing) newer_than:35d';
+  const stmtList = Gmail.Users.Messages.list('me', { q: stmtQ, maxResults: 30 }).messages || [];
+  const DATE_PAT = '(\\d{1,2}[\\s\\-\\/]+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\\s,\\-\\/]+\\d{2,4}|\\d{1,2}[\\-\\/]\\d{1,2}[\\-\\/]\\d{2,4})';
+  const seenCards = {};
+
+  for (const m of stmtList) {
+    const full = fetchMessageWithRetry(m.id);
+    if (!full) continue;
+    const hdrs = Object.fromEntries((full.payload.headers || []).map(h => [h.name.toLowerCase(), h.value]));
+    const text = `${hdrs.subject || ''}\n${extractBody(full.payload) || full.snippet || ''}`;
+    const cardM = text.match(/(?:card|ending(?:\s+in|\s+with)?|xx+|\*\*)\s*(?:no\.?\s*)?(?:xx+|x+|\*)?(\d{4})/i);
+    const dueM = text.match(new RegExp(`(?:payment\\s+due\\s+date|due\\s+date|pay\\s+by|due\\s+on)\\s*[:\\-]?\\s*${DATE_PAT}`, 'i'));
+    if (!cardM || !dueM) continue;
+
+    const last4 = cardM[1];
+    if (seenCards[last4]) continue; // keep newest statement per card
+    const dueDt = parseIndianDateStr(dueM[1]);
+    if (!dueDt) continue;
+
+    const amtM = text.match(/(?:total\s+amount\s+due|total\s+due|amount\s+due)\s*[:\-]?\s*(?:INR|Rs\.?|₹)?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+    const dueAmt = amtM ? `₹${amtM[1]}` : '';
+    const bankName = (hdrs.from || '').match(/(HDFC|ICICI|SBI|Axis|HSBC|BOB|AU|DCB)/i)?.[1]?.toUpperCase() || 'Credit Card';
+    seenCards[last4] = { bankName, last4, dueDt, dueAmt, msgId: m.id };
+    Utilities.sleep(100);
+  }
+
+  // 3. Create Calendar notifications (New bill alert + Daily 7-day countdown until paid)
+  for (const last4 of Object.keys(seenCards)) {
+    const c = seenCards[last4];
+    const tag = `[SpendLens:CC:${last4}]`;
+    const dueStr = Utilities.formatDate(c.dueDt, 'Asia/Kolkata', 'dd MMM');
+    const daysLeft = Math.round((c.dueDt - today) / 86400000);
+    const isPaid = paidCards.has(last4);
+
+    // If paid, clean up today's/upcoming unpaid reminders for this card
+    if (isPaid) {
+      const upcoming = cal.getEvents(today, new Date(today.getTime() + 10 * 86400000));
+      for (const ev of upcoming) {
+        if ((ev.getDescription() || '').includes(tag)) ev.deleteEvent();
+      }
+      Logger.log(`Card ${c.bankName} ${last4} is PAID — cleared reminders.`);
+      continue;
+    }
+
+    // 3a. Notify once when a brand-new statement is detected
+    const seenKey = `stmt_notified_${last4}_${c.msgId}`;
+    if (!props.getProperty(seenKey)) {
+      const start = new Date(now.getTime() + 2 * 60000);
+      const ev = cal.createEvent(
+        `🧾 New CC Bill: ${c.bankName} ${last4} (${c.dueAmt || 'Check bill'}) — Due ${dueStr}`,
+        start,
+        new Date(start.getTime() + 15 * 60000),
+        { description: `${tag} New credit card statement detected in Gmail.` }
+      );
+      ev.addPopupReminder(0);
+      props.setProperty(seenKey, '1');
+    }
+
+    // 3b. Daily reminder starting 7 days before due date until paid
+    if (daysLeft >= 0 && daysLeft <= 7) {
+      const dayKey = `rem_${last4}_${Utilities.formatDate(today, 'Asia/Kolkata', 'yyyy-MM-dd')}`;
+      if (!props.getProperty(dayKey)) {
+        const start = new Date(now.getTime() + 5 * 60000);
+        const urgency = daysLeft === 0 ? '🚨 DUE TODAY' : daysLeft === 1 ? '🚨 DUE TOMORROW' : `⏰ Due in ${daysLeft}d (${dueStr})`;
+        const ev = cal.createEvent(
+          `${urgency}: Pay ${c.bankName} ${last4} ${c.dueAmt}`,
+          start,
+          new Date(start.getTime() + 20 * 60000),
+          { description: `${tag} Daily reminder from SpendLens until bill payment email arrives.` }
+        );
+        ev.addPopupReminder(0);
+        props.setProperty(dayKey, '1');
+      }
+    }
+  }
+  Logger.log(`Checked ${Object.keys(seenCards).length} credit card bills for Calendar reminders.`);
+}

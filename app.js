@@ -531,9 +531,9 @@ function renderOverview(scoped, a) {
 
   const fmt = SpendEngine.fmtINR;
 
-  // Urgent Credit Card Due-Date Reminder Banner (shows if any card is due within 5 days & unpaid)
+  // Urgent Credit Card Due-Date Reminder Banner (shows if any card is due within 7 days & unpaid)
   const ccSummaries = computeCreditCardSummaries(scoped);
-  const dueSoon = ccSummaries.filter(c => c.daysUntilDue !== null && c.daysUntilDue <= 5 && !c.paidThisPeriod);
+  const dueSoon = ccSummaries.filter(c => c.daysUntilDue !== null && c.daysUntilDue <= 7 && !c.paidThisPeriod);
   const bannerBox = document.getElementById('dueBannerBox');
   if (bannerBox) {
     if (dueSoon.length > 0) {
