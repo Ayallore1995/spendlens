@@ -19,6 +19,8 @@ function buildQuery(daysBack, afterDate, beforeDate) {
     '  OR',
     '  (from:(bank.in OR sbicard OR bobcard OR bobfinancial OR hdfcbank OR icicibank OR axisbank OR hsbc) ("Due Date" OR "Total Amount Due") (Statement OR Bill) -from:(mailers OR offers OR marketing))',
     '  OR',
+    '  (from:(gyftr.com OR woohoo.in) (voucher OR "gift card" OR "e-gift" OR Swiggy OR Amazon OR Zomato OR Uber))',
+    '  OR',
     '  (from:(swiggy.in OR instamart.in OR zomato.com) (order OR instamart OR delivered OR invoice OR summary OR "Swiggy Money") -subject:(offer OR off OR coupon OR win))',
     ')',
     dateFilter

@@ -335,6 +335,64 @@ const SpendEngine = (() => {
       return null;
     }
 
+    // 2a. GyFTR / SmartBuy / Woohoo Voucher Delivery Emails (identifies exact brand: Amazon Pay vs Swiggy Money vs Zomato etc.)
+    if (/(gyftr|woohoo|pinelabs|qwikcilver)/i.test(fromLower) && /(voucher|gift\s*card|e-gift|swiggy|amazon\s*pay|zomato|uber|bigbasket|myntra|flipkart)/i.test(lower)) {
+      const cleanFull = fullText.replace(/&#8377;|&#x20b9;/gi, '₹');
+      const amtM = cleanFull.match(/(?:worth|value|amount|denomination|of|for)?\s*(?:INR|Rs\.?|₹)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+      const amount = amtM ? parseAmount(amtM[1]) : 0;
+      if (amount >= 50) {
+        let targetWallet = null;
+        let brandLabel = 'VOUCHER';
+        if (/amazon\s*pay/i.test(cleanFull)) { targetWallet = 'amazon_pay'; brandLabel = 'AMAZON PAY'; }
+        else if (/swiggy/i.test(cleanFull)) { targetWallet = 'swiggy_money'; brandLabel = 'SWIGGY MONEY'; }
+        else if (/zomato/i.test(cleanFull)) { targetWallet = 'zomato_credits'; brandLabel = 'ZOMATO'; }
+        else if (/uber/i.test(cleanFull)) { targetWallet = 'uber_cash'; brandLabel = 'UBER'; }
+        else {
+          const bM = cleanFull.match(/(?:your|for)\s+([A-Za-z0-9 &]{2,24}?)\s+(?:gift\s*card|e-gift|voucher)/i);
+          if (bM && bM[1]) brandLabel = bM[1].trim().toUpperCase();
+        }
+        let isoDate = new Date().toISOString().slice(0, 10);
+        let time24 = '00:00';
+        if (date) {
+          const d = new Date(date);
+          if (!isNaN(d.getTime())) {
+            isoDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            time24 = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+          }
+        }
+        return {
+          id: makeId('gf', [isoDate, time24, brandLabel, amount]),
+          source: 'gmail',
+          sources: ['gmail'],
+          isGyftrVoucher: true,
+          gyftrBrand: brandLabel,
+          gyftrWalletId: targetWallet,
+          date: isoDate,
+          time: time24,
+          timeDisplay: time24,
+          timestamp: `${isoDate}T${time24}:00`,
+          place: `GYFTR — ${brandLabel}`,
+          merchantKey: `GYFTR — ${brandLabel}`,
+          amount,
+          drcr: 'DR',
+          account: 'GyFTR Voucher Email',
+          bank: 'GyFTR',
+          walletId: targetWallet,
+          axioExpense: '',
+          axioIncome: '',
+          axioCategory: '',
+          category: 'WALLET TOP-UP',
+          kind: 'wallet_topup',
+          kindReason: `GyFTR voucher email (${brandLabel})`,
+          tags: '#GyFTRVoucher',
+          note: `Voucher: ${brandLabel}`,
+          manualOverride: false,
+          duplicateOf: null,
+          flags: [`Voucher: ${brandLabel}`]
+        };
+      }
+    }
+
     // 2b. Swiggy & Instamart Order Receipts (noreply@swiggy.in vs noreply@instamart.in)
     if (/(swiggy|instamart)/i.test(fromLower) && /(order|instamart|delivered|summary|invoice|receipt)/i.test(lower) &&
         !/(swiggy money.*credited|gift card|voucher|offer|coupon|unsubscribe.*promo)/i.test(subjLower)) {
@@ -344,12 +402,14 @@ const SpendEngine = (() => {
       const CUR = '(?:INR|Rs\\.?|₹)';
 
       let amount = 0;
+      let paidWithSwiggyMoney = false;
       // Swiggy Food emails write: "Paid Via Swiggy Money ₹485" or "Paid Via Credit/Debit card ₹1807" (can have split payments)
-      const paidViaRe = new RegExp(`Paid\\s+Via\\s+[A-Za-z0-9\\/ &+\\-]{1,35}?\\s*${CUR}\\s*${NUM}`, 'gi');
+      const paidViaRe = new RegExp(`Paid\\s+Via\\s+([A-Za-z0-9\\/ &+\\-]{1,35}?)\\s*${CUR}\\s*${NUM}`, 'gi');
       let pvMatch;
       let paidViaSum = 0;
       while ((pvMatch = paidViaRe.exec(cleanFull)) !== null) {
-        paidViaSum += parseAmount(pvMatch[1]);
+        if (/swiggy\s*money/i.test(pvMatch[1])) paidWithSwiggyMoney = true;
+        paidViaSum += parseAmount(pvMatch[2]);
       }
 
       if (paidViaSum > 0) {
@@ -418,6 +478,7 @@ const SpendEngine = (() => {
           sources: ['gmail'],
           isSwiggyReceipt: true,
           swiggyType: isInstamart ? 'instamart' : 'food',
+          swiggyPaidViaWallet: paidWithSwiggyMoney,
           swiggyRestaurant: restaurant,
           swiggyItems: itemsSummary,
           date: isoDate,
@@ -812,8 +873,8 @@ const SpendEngine = (() => {
       }
     }
 
-    // Pass 3: O(N) Amount-bucketed Duplicate Detection & Swiggy Receipt Enrichment
-    const sourceOrder = (t) => (t.source === 'axio' ? 0 : t.isSwiggyReceipt ? 2 : 1);
+    // Pass 3: O(N) Amount-bucketed Duplicate Detection, Swiggy Priority Override & GyFTR Voucher Matching
+    const sourceOrder = (t) => (t.source === 'axio' ? 0 : (t.isSwiggyReceipt || t.isGyftrVoucher) ? 2 : 1);
     const ordered = [...list].sort((a, b) => sourceOrder(a) - sourceOrder(b));
     const seenByRupee = new Map(); // bucket by rounded integer rupee for O(1) lookup (supports ±₹1.50 Swiggy rounding)
     for (const tx of ordered) {
@@ -830,7 +891,31 @@ const SpendEngine = (() => {
           if (prev.drcr !== tx.drcr) continue;
           const dDiff = Math.abs(prev._dayNum - tx._dayNum);
 
-          // 3a. Swiggy Receipt Enrichment
+          // 3a. GyFTR Voucher Enrichment: match voucher email against GYFTR / SMARTBUY CC debit (routes to Amazon Pay vs Swiggy Money!)
+          if (tx.isGyftrVoucher && dDiff <= 1 && Math.abs(prev.amount - tx.amount) <= 1.01 &&
+              /GYFTR|SMARTBUY|WOOHOO/i.test(prev.place) && !prev._gyftrMatched) {
+            dupMatch = prev;
+            tx.duplicateOf = prev.id;
+            prev._gyftrMatched = true;
+            if (!prev.sources.includes('gmail')) prev.sources.push('gmail');
+            if (!prev.manualOverride) {
+              prev.place = `GYFTR — ${tx.gyftrBrand}`;
+              prev.merchantKey = prev.place;
+              if (tx.gyftrWalletId) {
+                prev.kind = 'wallet_topup';
+                prev.walletId = tx.gyftrWalletId;
+                prev.category = 'WALLET TOP-UP';
+                prev.kindReason = `GyFTR voucher -> ${tx.gyftrBrand}`;
+              } else {
+                prev.kindReason = `GyFTR voucher (${tx.gyftrBrand})`;
+              }
+            }
+            const vBadge = `Voucher: ${tx.gyftrBrand}`;
+            if (!prev.flags.includes(vBadge)) prev.flags.push(vBadge);
+            break outer;
+          }
+
+          // 3b. Swiggy Priority Override: Swiggy data overrides category, merchant, items AND Swiggy Money wallet attribution!
           if (tx.isSwiggyReceipt && dDiff <= 1 && Math.abs(prev.amount - tx.amount) <= 1.5 &&
               (/SWIGGY|INSTAMART/i.test(prev.place) || prev.walletId === 'swiggy_money')) {
             dupMatch = prev;
@@ -838,6 +923,12 @@ const SpendEngine = (() => {
             if (!prev.sources.includes('gmail')) prev.sources.push('gmail');
             if (!prev.manualOverride) {
               prev.category = tx.swiggyType === 'instamart' ? 'GROCERIES' : 'ONLINE FOOD';
+              if (tx.swiggyPaidViaWallet) {
+                prev.kind = 'wallet_spend';
+                prev.walletId = 'swiggy_money';
+                prev.account = 'Swiggy Money';
+                prev.bank = 'Swiggy Money';
+              }
             }
             if (tx.swiggyType === 'instamart') {
               prev.place = 'SWIGGY INSTAMART';
@@ -1238,6 +1329,7 @@ const SpendEngine = (() => {
       sources: ['swiggy'],
       isSwiggyReceipt: true,
       swiggyType: isInstamart ? 'instamart' : 'food',
+      swiggyPaidViaWallet: /swiggy\s*money/i.test(payMethod),
       swiggyRestaurant: restaurant,
       swiggyItems: itemsSummary,
       date: isoDate,
