@@ -525,6 +525,101 @@ const SpendEngine = (() => {
       }
     }
 
+    // 2c. Grocery & Food Order Receipts (BigBasket, Blinkit, Zepto, Zomato)
+    if (/(bigbasket\.com|blinkit\.com|grofers\.com|zeptonow\.com|zepto\.com|zomato\.com)/i.test(fromLower) &&
+        /(order|delivered|invoice|summary|receipt|bill\s*details|your\s*order)/i.test(lower) &&
+        !/(offer|coupon|cashback|win|promo|newsletter|sale|deals|free\s*delivery|rate\s*your|feedback|review)/i.test(subjLower)) {
+      const cleanFull = fullText.replace(/&#8377;|&#x20b9;/gi, '₹');
+      const isZomato = /zomato\.com/i.test(fromLower);
+      const isBigBasket = /bigbasket\.com/i.test(fromLower);
+      const isBlinkit = /blinkit\.com|grofers\.com/i.test(fromLower);
+      const appName = isZomato ? 'ZOMATO' : isBigBasket ? 'BIGBASKET' : isBlinkit ? 'BLINKIT' : 'ZEPTO';
+      const appLabel = isZomato ? 'Zomato' : isBigBasket ? 'BigBasket' : isBlinkit ? 'Blinkit' : 'Zepto';
+      const orderCategory = isZomato ? 'ONLINE FOOD' : 'GROCERIES';
+
+      const NUM = '([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)';
+      const CUR = '(?:INR|Rs\\.?|₹)';
+      const totM = cleanFull.match(new RegExp(`(?:Grand\\s*Total|Order\\s*Total|Total\\s*Paid|Net\\s*Payable|Amount\\s*Paid|Bill\\s*Total|Final\\s*Amount|Total\\s*Bill)\\s*[:\\-]?\\s*${CUR}?\\s*${NUM}`, 'i'))
+        || cleanFull.match(new RegExp(`${CUR}\\s*${NUM}`, 'i'));
+      const amount = totM ? parseAmount(totM[1]) : 0;
+
+      if (amount > 0) {
+        let restaurant = '';
+        if (isZomato) {
+          const rM = cleanFull.match(/(?:order\s+from|delivered\s+from|ordered\s+from|restaurant\s*[:\-])\s*([A-Za-z0-9 &'.\-]{2,45}?)(?:\s*(?:on|at|was|has|is|order|#|\||,|\n|$))/i);
+          if (rM && rM[1]) restaurant = rM[1].trim();
+        }
+
+        // Extract item names from common invoice layouts (e.g. "2 x Amul Milk", "1x Paneer", "Amul Butter 500g ₹280")
+        const rawItems = [];
+        const skipItemRe = /^(?:total|grand total|sub ?total|item total|bill total|delivery|handling|packaging|gst|tax|taxes|discount|coupon|saving|tip|platform fee|small cart|rain fee|surge|round off|paid|payment|order|invoice|summary|qty|quantity|price|amount|rate|mrp)/i;
+        const itemRe1 = /\b(\d+)\s*[xX×]\s*([A-Za-z][A-Za-z0-9 &'.\-()\/]{2,55}?)(?=\s*(?:₹|Rs\.?|INR|\d+\.\d{2}|\n|,|\||$))/g;
+        let im;
+        while ((im = itemRe1.exec(cleanFull)) !== null && rawItems.length < 15) {
+          const name = im[2].trim().replace(/\s+/g, ' ');
+          if (name.length >= 3 && !skipItemRe.test(name) && !rawItems.some(x => x.toLowerCase().includes(name.toLowerCase()))) {
+            rawItems.push(`${im[1]}x ${name}`);
+          }
+        }
+        if (rawItems.length === 0) {
+          const itemRe2 = /([A-Za-z][A-Za-z0-9 &'.\-()]{2,48}?)\s*(?:(?:\d+\s*(?:g|gm|gms|kg|ml|l|ltr|pc|pcs|pack|units?)\b)|(?:\(Qty[:\s]*\d+\)))?\s*(?:₹|Rs\.?)\s*[0-9]+(?:\.[0-9]{1,2})?/gi;
+          while ((im = itemRe2.exec(cleanFull)) !== null && rawItems.length < 15) {
+            const name = im[1].trim().replace(/\s+/g, ' ');
+            if (name.length >= 3 && !skipItemRe.test(name) && !rawItems.some(x => x.toLowerCase() === name.toLowerCase())) {
+              rawItems.push(name);
+            }
+          }
+        }
+
+        const itemsSummary = rawItems.join(', ');
+        let isoDate = new Date().toISOString().slice(0, 10);
+        let time24 = '12:00';
+        if (date) {
+          const d = new Date(date);
+          if (!isNaN(d.getTime())) {
+            isoDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            time24 = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+          }
+        }
+        const place = isZomato && restaurant ? `ZOMATO — ${restaurant.toUpperCase()}` : appName;
+        const noteText = itemsSummary ? `Items: ${itemsSummary}` : (restaurant ? `Restaurant: ${restaurant}` : `${appLabel} order receipt`);
+
+        return {
+          id: makeId('ord', [appName, isoDate, time24, place, amount]),
+          source: 'gmail',
+          sources: ['gmail'],
+          isOrderReceipt: true,
+          orderApp: appName,
+          orderAppLabel: appLabel,
+          orderCategory,
+          orderRestaurant: restaurant,
+          swiggyItems: itemsSummary,
+          date: isoDate,
+          time: time24,
+          timeDisplay: time24,
+          timestamp: `${isoDate}T${time24}:00`,
+          place,
+          merchantKey: place,
+          amount,
+          drcr: 'DR',
+          account: `${appLabel} Order`,
+          bank: appLabel,
+          walletId: null,
+          axioExpense: '',
+          axioIncome: '',
+          axioCategory: '',
+          category: orderCategory,
+          kind: 'expense',
+          kindReason: noteText,
+          tags: '#OrderReceipt',
+          note: noteText,
+          manualOverride: false,
+          duplicateOf: null,
+          flags: [`Receipt: ${appLabel}`]
+        };
+      }
+    }
+
     // 3. Must contain a real transaction action word
     const hasTxVerb = /(debited|debit intimation|credit intimation|spent|paid|deducted|used at|used for a transaction|purchase of|transaction of|txn of|credited|received|refund of|payment of|withdrawn|is approved)/i.test(lower);
     if (!hasTxVerb) return null;
@@ -967,6 +1062,29 @@ const SpendEngine = (() => {
             prev.kindReason = detailLine;
             prev.note = detailLine;
             const badge = tx.swiggyType === 'instamart' ? 'Receipt: Instamart' : 'Receipt: Food';
+            if (!prev.flags.includes(badge)) prev.flags.push(badge);
+            break outer;
+          }
+
+          // 3c. Grocery & Food Order Receipt Enrichment (BigBasket, Blinkit, Zepto, Zomato)
+          if (tx.isOrderReceipt && dDiff <= 1 && Math.abs(prev.amount - tx.amount) <= 2 &&
+              new RegExp(tx.orderApp === 'BIGBASKET' ? 'BIGBASKET|BB NOW|INNOVATIVE RETAIL' : tx.orderApp, 'i').test(prev.place || '')) {
+            dupMatch = prev;
+            tx.duplicateOf = prev.id;
+            if (!prev.sources.includes('gmail')) prev.sources.push('gmail');
+            if (!prev.manualOverride && tx.orderCategory) {
+              prev.category = tx.orderCategory;
+            }
+            if (tx.orderApp === 'ZOMATO' && tx.orderRestaurant) {
+              prev.place = `ZOMATO — ${tx.orderRestaurant.toUpperCase()}`;
+              prev.merchantKey = prev.place;
+            }
+            if (tx.swiggyItems) {
+              prev.swiggyItems = tx.swiggyItems;
+              prev.note = `Items: ${tx.swiggyItems}`;
+              prev.kindReason = `Items: ${tx.swiggyItems}`;
+            }
+            const badge = `Receipt: ${tx.orderAppLabel || tx.orderApp}`;
             if (!prev.flags.includes(badge)) prev.flags.push(badge);
             break outer;
           }

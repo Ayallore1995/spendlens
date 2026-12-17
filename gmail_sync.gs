@@ -21,7 +21,7 @@ function buildQuery(daysBack, afterDate, beforeDate) {
     '  OR',
     '  (from:(gyftr.com OR woohoo.in) (voucher OR "gift card" OR "e-gift" OR Swiggy OR Amazon OR Zomato OR Uber))',
     '  OR',
-    '  (from:(swiggy.in OR instamart.in OR zomato.com) (order OR instamart OR delivered OR invoice OR summary OR "Swiggy Money") -subject:(offer OR off OR coupon OR win))',
+    '  (from:(swiggy.in OR instamart.in OR zomato.com OR bigbasket.com OR blinkit.com OR grofers.com OR zeptonow.com OR zepto.com) (order OR instamart OR delivered OR invoice OR summary OR receipt OR "Swiggy Money") -subject:(offer OR off OR coupon OR win OR sale OR deals))',
     ')',
     dateFilter
   ].join(' ');

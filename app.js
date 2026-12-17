@@ -2537,7 +2537,7 @@ function buildAiExportData(includeTransactions = true) {
 
   const grocery_items_analysis = {
     itemized_orders_count: itemizedGroceryOrders.length,
-    coverage_note: 'Item-level details come from Swiggy Instamart receipt emails; Blinkit/BigBasket/Zepto are totals-only unless their invoices are synced.',
+    coverage_note: 'Item-level details come from Swiggy Instamart, BigBasket, Blinkit, and Zepto order receipt emails.',
     top_grocery_items: Object.entries(groceryItemCounts).sort((x, y) => y[1] - x[1]).slice(0, 50).map(([item, count]) => ({ item, count })),
     recent_itemized_orders: itemizedGroceryOrders.sort((x, y) => y.date.localeCompare(x.date)).slice(0, 60)
   };
