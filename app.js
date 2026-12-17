@@ -123,6 +123,7 @@ function populateSyncConfigUI() {
 }
 
 let syncAbortFlag = false;
+let isSyncing = false;
 let syncLogs = [];
 
 function addSyncLog(msg) {
@@ -162,6 +163,10 @@ function absorbCreditCardStatement(item) {
 }
 
 async function runLiveGmailSync(silent = false, resume = false) {
+  if (isSyncing) {
+    if (!silent) showToast('A Gmail sync is already running — wait a moment or tap Stop Sync.');
+    return;
+  }
   const { url, token, days } = state.syncConfig;
   if (!url || !token) {
     switchTab('import');
@@ -172,7 +177,9 @@ async function runLiveGmailSync(silent = false, resume = false) {
     showToast('Blocked: Sync URL must be an official https://script.google.com/macros/s/.../exec Web App URL.');
     return;
   }
+  isSyncing = true;
   const btn = document.getElementById('syncGmailBtn');
+  const saveBtn = document.getElementById('saveAndSyncBtn');
   const stopBtn = document.getElementById('stopSyncBtn');
   const resumeBtn = document.getElementById('resumeSyncBtn');
   const progBox = document.getElementById('syncProgressBox');
@@ -187,6 +194,7 @@ async function runLiveGmailSync(silent = false, resume = false) {
   syncAbortFlag = false;
   btn.textContent = '⏳ Syncing...';
   btn.disabled = true;
+  if (saveBtn) saveBtn.disabled = true;
   if (stopBtn) stopBtn.style.display = totalDays > 35 ? 'inline-block' : 'none';
   if (resumeBtn) resumeBtn.style.display = 'none';
   if (progBox && !silent) progBox.style.display = 'block';
@@ -338,9 +346,11 @@ async function runLiveGmailSync(silent = false, resume = false) {
     showToast(`Sync paused (${err.message}) — tap Resume Sync to continue!`);
     if (progText) progText.textContent = `Paused on error: ${err.message} (saved +${totalAdded} new — tap ▶ Resume Sync)`;
   } finally {
+    isSyncing = false;
     try { if (wakeLock) await wakeLock.release(); } catch {}
     btn.textContent = origText;
     btn.disabled = false;
+    if (saveBtn) saveBtn.disabled = false;
     if (stopBtn) stopBtn.style.display = 'none';
   }
 }
