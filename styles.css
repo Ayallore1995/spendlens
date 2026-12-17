@@ -415,11 +415,14 @@ tr.excluded-row td { opacity: 0.62; }
 .modal-backdrop.open { display: grid; }
 .modal {
   width: 100%;
-  max-width: 480px;
+  max-width: min(460px, calc(100vw - 24px));
+  max-height: 88vh;
+  overflow-y: auto;
+  overflow-x: hidden;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 20px;
+  padding: 18px;
 }
 .modal h3 { font-size: 16px; margin-bottom: 12px; }
 .form-row { margin-bottom: 12px; }
@@ -672,6 +675,17 @@ tr.excluded-row td { opacity: 0.62; }
 .custom-range-box {
   border-top: 1px solid var(--border);
   padding-top: 12px;
+}
+.custom-range-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.custom-range-grid input[type="date"] {
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  padding: 7px 6px;
 }
 
 .tx-search-row {
