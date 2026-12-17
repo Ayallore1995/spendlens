@@ -153,9 +153,9 @@ function formatGmailDate(d) {
 function findCardConfig(account) {
   if (!state.creditCards) return { key: account, cfg: {} };
   if (state.creditCards[account]) return { key: account, cfg: state.creditCards[account] };
-  const last4 = (account || '').match(/(\d{4})\s*$/)?.[1];
+  const last4 = (account || '').match(/(\d{4,5})\s*$/)?.[1];
   if (last4) {
-    const matchKey = Object.keys(state.creditCards).find(k => k.endsWith(last4));
+    const matchKey = Object.keys(state.creditCards).find(k => (k.match(/(\d{4,5})\s*$/)?.[1] || '') === last4);
     if (matchKey) return { key: matchKey, cfg: state.creditCards[matchKey] };
   }
   return { key: account, cfg: {} };
@@ -1036,13 +1036,13 @@ function isRealCreditCardAccount(acct) {
   if (!acct) return false;
   if (!/credit/i.test(acct)) return false;
   if (/debit|fastag|wallet|swiggy|amazon pay|upi|savings/i.test(acct)) return false;
-  // Require a 4-digit card suffix so random generic strings don't clutter the list
-  return /\b\d{4}\b/.test(acct);
+  // Require a 4- or 5-digit card suffix (5 digits for AmEx) so generic strings don't clutter the list
+  return /(?:^|[^0-9])\d{4,5}\s*$/.test(acct);
 }
 
 function getCardBrandMeta(account) {
   const s = (account || '').toUpperCase();
-  const last4 = account?.match(/(\d{4})\s*$/)?.[1] || '••••';
+  const last4 = account?.match(/(\d{4,5})\s*$/)?.[1] || '••••';
   if (s.includes('HDFC')) return { bank: 'HDFC Bank', last4, color: '#2563eb', grad: 'linear-gradient(135deg,#2563eb,#1d4ed8)' };
   if (s.includes('ICICI')) return { bank: 'ICICI Bank', last4, color: '#f59e0b', grad: 'linear-gradient(135deg,#f59e0b,#d97706)' };
   if (s.includes('BOB')) return { bank: 'BOBCARD', last4, color: '#10b981', grad: 'linear-gradient(135deg,#10b981,#059669)' };
@@ -1120,27 +1120,38 @@ function getMilestoneRange(period, annivMonth = 1, stmtDay = null, offset = 0) {
   return { from: toIsoDate(s), to: toIsoDate(e), label: `${MONTH_NAMES[startM]} ${startY} – ${MONTH_NAMES[e.getMonth()]} ${e.getFullYear()}`, shortTag: 'Annual' };
 }
 
-function filterByCard(last4OrAcct) {
+function filterByCard(last4OrAcct, fromDate = '', toDate = '') {
+  if (fromDate && toDate) {
+    const periodEl = document.getElementById('periodFilter');
+    const fromEl = document.getElementById('dateFrom');
+    const toEl = document.getElementById('dateTo');
+    if (periodEl && fromEl && toEl) {
+      periodEl.value = 'CUSTOM';
+      fromEl.value = fromDate;
+      toEl.value = toDate;
+      updatePeriodPickerLabel();
+    }
+  }
   document.getElementById('searchInput').value = last4OrAcct;
   document.getElementById('kindFilter').value = 'ALL';
   document.getElementById('categoryFilter').value = 'ALL';
   document.getElementById('bankFilter').value = 'ALL';
   switchTab('transactions');
-  renderTransactions(getScopedTransactions());
+  renderAll();
 }
 
 function computeCreditCardSummaries(scopedTx, offset = 0) {
   const hiddenSet = new Set(state.hiddenCards || []);
   const byLast4 = new Map();
-  // Auto-discover only genuine credit cards with 4-digit suffixes
+  // Auto-discover only genuine credit cards with 4- or 5-digit suffixes
   for (const t of state.transactions) {
     if (!isRealCreditCardAccount(t.account)) continue;
-    const last4 = t.account.match(/(\d{4})\s*$/)?.[1];
+    const last4 = t.account.match(/(\d{4,5})\s*$/)?.[1];
     if (!last4 || hiddenSet.has(last4)) continue;
     if (!byLast4.has(last4)) byLast4.set(last4, t.account);
   }
   for (const k of Object.keys(state.creditCards || {})) {
-    const last4 = k.match(/(\d{4})\s*$/)?.[1] || k;
+    const last4 = k.match(/(\d{4,5})\s*$/)?.[1] || k;
     if (hiddenSet.has(last4)) continue;
     if (!byLast4.has(last4)) byLast4.set(last4, k);
   }
@@ -1186,6 +1197,7 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
     const msRange = getMilestoneRange(milestonePeriod, annivMonth, cfg.stmtDay, offset);
     const msTx = allCardTx.filter(t => t.date >= msRange.from && t.date <= msRange.to);
     const milestoneSpend = sumNetBilled(msTx);
+    const milestoneTxCount = msTx.filter(t => t.drcr === 'DR' && t.kind !== 'verification').length;
     const milestoneTarget = cfg.milestoneTarget || 0;
     const milestonePct = milestoneTarget > 0 ? Math.min((milestoneSpend / milestoneTarget) * 100, 100) : 0;
     const milestoneRemaining = milestoneTarget > 0 ? Math.max(milestoneTarget - milestoneSpend, 0) : 0;
@@ -1203,13 +1215,18 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
       lastStatementDue: cfg.lastStatementDue || 0,
       lastDueDate: cfg.lastDueDate || '',
       cycleLabel: cycleRange ? cycleRange.label : (document.getElementById('periodPickerLabel')?.textContent || 'Selected Period'),
+      cycleFrom: cycleRange ? cycleRange.from : '',
+      cycleTo: cycleRange ? cycleRange.to : '',
       billedSpend,
       allTimeSpend,
       stmtCount: stmtMonths.size,
       milestoneSpend,
+      milestoneTxCount,
       milestoneTarget,
       milestonePeriod,
       milestoneLabel: msRange.label,
+      milestoneFrom: msRange.from,
+      milestoneTo: msRange.to,
       milestoneShortTag: msRange.shortTag,
       milestonePct,
       milestoneRemaining,
@@ -1313,6 +1330,9 @@ function renderWallets(a) {
     let barColor = c.brand.color;
     let footLeft = '';
 
+    let clickFrom = '';
+    let clickTo = '';
+
     if (ccViewMode === 'all_time') {
       rightAmt = fmt(c.allTimeSpend);
       rightMeta = `${c.stmtCount} stmt(s)`;
@@ -1320,8 +1340,10 @@ function renderWallets(a) {
       footLeft = c.dueDay ? `Due ${ordinal(c.dueDay)}${c.stmtDay ? ` • Bill ${ordinal(c.stmtDay)}` : ''}` : 'Tap ⚙️ to set name, dates or milestone';
     } else if (ccViewMode === 'milestones') {
       rightAmt = fmt(c.milestoneSpend);
+      clickFrom = c.milestoneFrom;
+      clickTo = c.milestoneTo;
       if (c.milestoneTarget > 0) {
-        rightMeta = `${Math.round(c.milestonePct)}% of ${fmt(c.milestoneTarget)}`;
+        rightMeta = `${Math.round(c.milestonePct)}% of ${fmt(c.milestoneTarget)} (${c.milestoneTxCount})`;
         barPct = Math.max(c.milestonePct, c.milestoneSpend > 0 ? 3 : 0);
         if (c.milestoneRemaining === 0) {
           barColor = 'var(--green)';
@@ -1330,13 +1352,15 @@ function renderWallets(a) {
           footLeft = `${fmt(c.milestoneRemaining)} left • ${escapeHtml(c.milestoneLabel)}`;
         }
       } else {
-        rightMeta = c.milestoneShortTag;
-        barPct = 0;
-        footLeft = 'No target set — tap ⚙️ to add fee-waiver / milestone goal';
+        rightMeta = `${c.milestoneTxCount} txn(s) • ${c.milestoneShortTag}`;
+        barPct = c.milestoneSpend > 0 ? 6 : 0;
+        footLeft = `${escapeHtml(c.milestoneLabel)} • Tap ⚙️ to set target`;
       }
     } else {
       // Billing Cycle mode
       rightAmt = fmt(c.billedSpend);
+      clickFrom = c.cycleFrom;
+      clickTo = c.cycleTo;
       if (c.limit > 0) {
         barPct = Math.min((c.billedSpend / c.limit) * 100, 100);
         if (c.billedSpend > c.limit) barColor = 'var(--red)';
@@ -1344,7 +1368,9 @@ function renderWallets(a) {
       } else {
         rightMeta = c.stmtDay ? c.cycleLabel : `${c.txCount} txn(s)`;
       }
-      if (c.dueDay) {
+      if (ccPeriodOffset < 0) {
+        footLeft = `${escapeHtml(c.cycleLabel)} • ${c.txCount} txn(s)${c.paidThisPeriod ? ` • <span style="color:var(--green);">Paid ${fmt(c.paidAmount)} ✓</span>` : ''}`;
+      } else if (c.dueDay) {
         if (c.paidThisPeriod) {
           footLeft = `<span style="color:var(--green);font-weight:600;">Paid ${fmt(c.paidAmount)} ✓</span> • Due ${ordinal(c.dueDay)}`;
         } else if (c.daysUntilDue <= 2) {
@@ -1360,7 +1386,7 @@ function renderWallets(a) {
     }
 
     return `
-      <div class="cc-row" onclick="filterByCard('${escapeJs(c.last4)}')">
+      <div class="cc-row" onclick="filterByCard('${escapeJs(c.last4)}','${escapeJs(clickFrom)}','${escapeJs(clickTo)}')">
         <div class="cc-row-top">
           <div class="cc-chip" style="background:${c.brand.grad};"></div>
           <div class="cc-info">
@@ -1900,8 +1926,19 @@ document.addEventListener('DOMContentLoaded', () => {
     const milestoneTarget = parseFloat(document.getElementById('cardMilestoneTargetInput').value) || 0;
     const milestonePeriod = document.getElementById('cardMilestonePeriodInput').value || 'annual_card';
     const anniversaryMonth = parseInt(document.getElementById('cardAnnivMonthInput').value, 10) || 1;
+    const { key: existingKey, cfg: existingCfg } = findCardConfig(acct);
+    const last4 = acct.match(/(\d{4,5})\s*$/)?.[1];
+    // Clean up any duplicate key with the same last-4/5 digits so settings never split
+    if (last4) {
+      for (const k of Object.keys(state.creditCards || {})) {
+        if (k !== acct && (k.match(/(\d{4,5})\s*$/)?.[1] || '') === last4) {
+          delete state.creditCards[k];
+        }
+      }
+      state.hiddenCards = (state.hiddenCards || []).filter(x => x !== last4);
+    }
     state.creditCards[acct] = {
-      ...(state.creditCards[acct] || {}),
+      ...existingCfg,
       nickname,
       stmtDay,
       dueDay,
@@ -1911,8 +1948,6 @@ document.addEventListener('DOMContentLoaded', () => {
       anniversaryMonth,
       manualDates: true
     };
-    const last4 = acct.match(/(\d{4})\s*$/)?.[1];
-    if (last4) state.hiddenCards = (state.hiddenCards || []).filter(x => x !== last4);
     document.getElementById('cardModal').classList.remove('open');
     saveState();
     renderAll();
@@ -1920,8 +1955,12 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.getElementById('cardDeleteBtn').addEventListener('click', () => {
     if (editingCardKey) {
-      delete state.creditCards[editingCardKey];
-      const last4 = editingCardKey.match(/(\d{4})\s*$/)?.[1] || editingCardKey;
+      const last4 = editingCardKey.match(/(\d{4,5})\s*$/)?.[1] || editingCardKey;
+      for (const k of Object.keys(state.creditCards || {})) {
+        if (k === editingCardKey || (last4 && (k.match(/(\d{4,5})\s*$/)?.[1] || '') === last4)) {
+          delete state.creditCards[k];
+        }
+      }
       if (!state.hiddenCards.includes(last4)) state.hiddenCards.push(last4);
       document.getElementById('cardModal').classList.remove('open');
       saveState();
