@@ -435,11 +435,11 @@ function renderOverview(scoped, a) {
 
   // Top Merchants
   document.getElementById('topMerchantsBody').innerHTML = a.topMerchants.map(m => `
-    <tr>
-      <td><strong>${escapeHtml(m.merchant)}</strong></td>
-      <td><span class="kpi-badge badge-muted">${escapeHtml(m.category)}</span></td>
-      <td>${m.count}</td>
-      <td class="amt">${fmt(m.amount)}</td>
+    <tr style="cursor:pointer;" onclick="filterByMerchant('${escapeJs(m.merchant)}')">
+      <td class="mob-primary"><strong>${escapeHtml(m.merchant)}</strong></td>
+      <td data-label="Category"><span class="kpi-badge badge-muted">${escapeHtml(m.category)}</span></td>
+      <td data-label="Txns">${m.count}</td>
+      <td data-label="Total" class="amt">${fmt(m.amount)}</td>
     </tr>
   `).join('') || '<tr><td colspan="4" style="color:var(--muted);text-align:center;">No merchants yet.</td></tr>';
 }
@@ -635,13 +635,13 @@ function renderMerchantsLeaderboard() {
 
   document.getElementById('allMerchantsBody').innerHTML = list.map(m => `
     <tr style="cursor:pointer;" onclick="filterByMerchant('${escapeJs(m.merchant)}')">
-      <td><strong>${escapeHtml(m.merchant)}</strong></td>
-      <td><span class="kpi-badge badge-blue">${escapeHtml(m.category)}</span></td>
-      <td style="font-size:12px;color:var(--muted);">${escapeHtml(m.banks.join(', '))}</td>
-      <td>${m.count}</td>
-      <td class="amt">${fmt(m.avg)}</td>
-      <td class="amt">${fmt(m.amount)}</td>
-      <td class="amt" style="color:var(--muted);">${m.pct.toFixed(1)}%</td>
+      <td class="mob-primary"><strong>${escapeHtml(m.merchant)}</strong></td>
+      <td data-label="Category"><span class="kpi-badge badge-blue">${escapeHtml(m.category)}</span></td>
+      <td data-label="Paid Via" style="font-size:12px;color:var(--muted);">${escapeHtml(m.banks.join(', '))}</td>
+      <td data-label="Visits">${m.count}</td>
+      <td data-label="Avg" class="amt">${fmt(m.avg)}</td>
+      <td data-label="Total" class="amt">${fmt(m.amount)}</td>
+      <td data-label="Share" class="amt" style="color:var(--muted);">${m.pct.toFixed(1)}%</td>
     </tr>
   `).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:20px;">No merchants match.</td></tr>';
 }
@@ -704,21 +704,22 @@ function renderTransactions(scoped) {
       : '';
     return `
       <tr class="${t.countsAsSpend ? '' : 'excluded-row'}">
-        <td style="white-space:nowrap;">
-          <div>${t.date}</div>
-          <div style="font-size:11px;color:var(--muted);">${escapeHtml(t.timeDisplay)}</div>
+        <td data-label="Date" style="white-space:nowrap;">
+          <div>${t.date} <span style="font-size:11px;color:var(--muted);">${escapeHtml(t.timeDisplay)}</span></div>
         </td>
-        <td>
-          <div><strong>${escapeHtml(t.place)}</strong>${srcBadge}${flagsHtml}</div>
-          <div style="font-size:11.5px;color:var(--muted);">${escapeHtml(t.kindReason || t.note || '')}</div>
+        <td class="mob-primary">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+            <div><strong>${escapeHtml(t.place)}</strong>${srcBadge}${flagsHtml}</div>
+          </div>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">${escapeHtml(t.kindReason || t.note || '')}</div>
         </td>
-        <td>${escapeHtml(t.account)}</td>
-        <td><span class="kpi-badge badge-blue">${escapeHtml(t.category)}</span></td>
-        <td>${statusBadge}</td>
-        <td class="amt ${t.drcr === 'CR' ? 'amt-cr' : ''}">
+        <td data-label="Account">${escapeHtml(t.account)}</td>
+        <td data-label="Category"><span class="kpi-badge badge-blue">${escapeHtml(t.category)}</span></td>
+        <td data-label="Type">${statusBadge}</td>
+        <td data-label="Amount" class="amt ${t.drcr === 'CR' ? 'amt-cr' : ''}">
           ${t.drcr === 'CR' ? '+' : ''}${SpendEngine.fmtINR(t.amount)}
         </td>
-        <td>
+        <td data-label="">
           <button class="btn btn-sm" onclick="openEditModal('${t.id}')">Edit</button>
         </td>
       </tr>
@@ -1008,9 +1009,40 @@ function mergeRawTransactions(incoming) {
 }
 
 // =========================================================================
+// Mobile / Desktop View Mode Toggle (auto-detects phone width, overridable)
+// =========================================================================
+const VIEW_MODE_KEY = 'spendlens_view_mode';
+
+function applyViewMode(mode) {
+  const isMobile = mode === 'mobile' || (mode === 'auto' && window.innerWidth < 768);
+  document.body.classList.toggle('mobile-view', isMobile);
+  const btn = document.getElementById('viewModeBtn');
+  if (btn) {
+    btn.textContent = isMobile ? '💻 Desktop' : '📱 Mobile';
+    btn.title = isMobile ? 'Switch to Desktop Table View' : 'Switch to Mobile Card View';
+  }
+}
+
+function initViewMode() {
+  const saved = localStorage.getItem(VIEW_MODE_KEY) || 'auto';
+  applyViewMode(saved);
+  window.addEventListener('resize', () => {
+    if ((localStorage.getItem(VIEW_MODE_KEY) || 'auto') === 'auto') applyViewMode('auto');
+  });
+  document.getElementById('viewModeBtn').addEventListener('click', () => {
+    const currentlyMobile = document.body.classList.contains('mobile-view');
+    const next = currentlyMobile ? 'desktop' : 'mobile';
+    localStorage.setItem(VIEW_MODE_KEY, next);
+    applyViewMode(next);
+    showToast(next === 'mobile' ? 'Switched to Mobile Card View' : 'Switched to Desktop Table View');
+  });
+}
+
+// =========================================================================
 // Event Wiring
 // =========================================================================
 document.addEventListener('DOMContentLoaded', () => {
+  initViewMode();
   document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });

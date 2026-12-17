@@ -462,3 +462,125 @@ tr.excluded-row td { opacity: 0.62; }
   margin-top: 4px;
 }
 
+/* ==========================================================================
+   Mobile Mode (auto on <768px, or forced via body.mobile-view toggle)
+   ========================================================================== */
+body.mobile-view .app-shell {
+  padding: 12px 12px 72px;
+  max-width: 560px;
+}
+
+body.mobile-view header.topbar {
+  gap: 10px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+}
+body.mobile-view .brand h1 { font-size: 17px; }
+body.mobile-view .brand span { font-size: 11px; }
+body.mobile-view .topbar-controls {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 6px;
+}
+body.mobile-view .topbar-controls #monthFilter { width: 100%; min-width: 0; }
+body.mobile-view .topbar-controls #customDateWrap { grid-column: 1 / -1; }
+body.mobile-view .topbar-controls .btn { padding: 8px 10px; font-size: 12.5px; white-space: nowrap; }
+
+body.mobile-view nav.tabs {
+  gap: 4px;
+  margin-bottom: 14px;
+  -webkit-overflow-scrolling: touch;
+}
+body.mobile-view .tab-btn {
+  padding: 9px 12px;
+  font-size: 13px;
+}
+
+body.mobile-view .kpi-grid {
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 12px;
+}
+body.mobile-view .kpi-grid .card { padding: 12px; }
+body.mobile-view .kpi-value { font-size: 20px; }
+body.mobile-view .kpi-label { font-size: 10.5px; }
+
+body.mobile-view .highlight-grid {
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+body.mobile-view .highlight-card { padding: 10px 11px; }
+body.mobile-view .hl-main { font-size: 13.5px; }
+
+body.mobile-view .grid-2 { grid-template-columns: 1fr; gap: 12px; }
+body.mobile-view .card { padding: 13px; }
+
+body.mobile-view .filter-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+body.mobile-view .filter-bar #searchInput {
+  grid-column: 1 / -1;
+  min-width: 0;
+  width: 100%;
+}
+body.mobile-view .filter-bar select,
+body.mobile-view .filter-bar button { width: 100%; padding: 9px 10px; font-size: 13px; }
+
+/* Convert wide tables into readable stacked cards in Mobile Mode */
+body.mobile-view .table-wrap {
+  border: none;
+  background: transparent;
+  overflow: visible;
+}
+body.mobile-view table,
+body.mobile-view thead,
+body.mobile-view tbody,
+body.mobile-view th,
+body.mobile-view td,
+body.mobile-view tr {
+  display: block;
+}
+body.mobile-view thead { display: none; }
+body.mobile-view tr {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 11px 13px;
+  margin-bottom: 9px;
+}
+body.mobile-view tr.excluded-row { opacity: 0.72; }
+body.mobile-view td {
+  border: none;
+  padding: 2px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+}
+body.mobile-view td::before {
+  content: attr(data-label);
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
+}
+body.mobile-view td[data-label=""]::before { display: none; }
+body.mobile-view td.mob-primary {
+  display: block;
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(42, 48, 66, 0.55);
+}
+body.mobile-view td.mob-primary::before { display: none; }
+body.mobile-view td.amt {
+  font-size: 15px;
+  text-align: right;
+}
+body.mobile-view .btn-sm { padding: 6px 12px; font-size: 12.5px; }
+
+
