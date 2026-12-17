@@ -50,8 +50,8 @@ const SpendEngine = (() => {
   ];
 
   const DEFAULT_RULES = [
-    // PayZapp / CRED / CC Bill Payments
-    { id: 'r_pz_cc', name: 'PayZapp CC Bill Payment', matchField: 'place', pattern: '^PZ\\s*(HDFC|CREDIT|ICICI|AXIS|SBI)', isRegex: true, actionKind: 'cc_bill', category: 'CC BILL PAYMENT', priority: 100 },
+    // PayZapp / CRED / CC Bill Payments (covers all 8 banks' PZ* billpay codes)
+    { id: 'r_pz_cc', name: 'PayZapp CC Bill Payment', matchField: 'place', pattern: '^PZ[A-Z0-9\\s]*?(CC|CREDIT|BILL|HDFC|ICICI|AXIS|SBI|HSBC|BOB|AU)', isRegex: true, actionKind: 'cc_bill', category: 'CC BILL PAYMENT', priority: 100 },
     { id: 'r_cc_bill_txt', name: 'Credit Card Bill Payment', matchField: 'place', pattern: 'CREDIT CARD BILL PAYMENT|CRED CLUB|CHEQ|CC BILL', isRegex: true, actionKind: 'cc_bill', category: 'CC BILL PAYMENT', priority: 99 },
 
     // Gift card / voucher portals -> Wallet Top-up

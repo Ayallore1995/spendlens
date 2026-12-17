@@ -232,16 +232,26 @@ function checkCreditCardBillsForCalendar() {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const props = PropertiesService.getScriptProperties();
 
-  // 1. Find CC bill payments in last 25 days so we know which cards are already PAID
+  // 1. Find CC bill payments in last 25 days (both bank CC receipt emails AND PayZapp "PZ*" debits by amount!)
   const paidCards = new Set();
-  const payQ = 'from:(bank.in OR sbicard OR bobcard OR hdfcbank OR icicibank OR axisbank OR hsbc) ("credit card bill payment" OR "payment received" OR "PZ HDFC CC BILLPAY" OR "PZCREDITCARD") newer_than:25d';
-  const payList = Gmail.Users.Messages.list('me', { q: payQ, maxResults: 40 }).messages || [];
+  const paidAmounts = new Set();
+  const payQ = 'from:(bank.in OR sbicard OR bobcard OR hdfcbank OR icicibank OR axisbank OR hsbc) ("credit card bill payment" OR "payment received" OR "thank you for your payment" OR "PayZapp" OR "PZCREDIT" OR "PZHDFC" OR "PZ HDFC" OR "CC BILLPAY") newer_than:25d';
+  const payList = Gmail.Users.Messages.list('me', { q: payQ, maxResults: 50 }).messages || [];
   for (const m of payList) {
     const full = fetchMessageWithRetry(m.id);
     if (!full) continue;
     const body = extractBody(full.payload) || full.snippet || '';
-    const cardM = body.match(/(?:card|ending(?:\s+in|\s+with)?|xx+|\*\*)\s*(?:no\.?\s*)?(?:xx+|x+|\*)?(\d{4})/i);
-    if (cardM) paidCards.add(cardM[1]);
+    // If it's a credit card confirmation (not the debit card PayZapp alert), record the credit card's last 4 digits
+    if (!/debit card/i.test(body)) {
+      const cardM = body.match(/(?:card|ending(?:\s+in|\s+with)?|xx+|\*\*)\s*(?:no\.?\s*)?(?:xx+|x+|\*)?(\d{4})/i);
+      if (cardM) paidCards.add(cardM[1]);
+    }
+    // Also record the paid rupee amount (matches PayZapp PZ* debits directly to Statement Total Due!)
+    const pAmtM = body.match(/(?:INR|Rs\.?|₹)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+    if (pAmtM) {
+      const val = Math.round(parseFloat(pAmtM[1].replace(/,/g, '')) || 0);
+      if (val > 0) { paidAmounts.add(val); paidAmounts.add(val - 1); paidAmounts.add(val + 1); }
+    }
     Utilities.sleep(100);
   }
 
@@ -267,8 +277,9 @@ function checkCreditCardBillsForCalendar() {
 
     const amtM = text.match(/(?:total\s+amount\s+due|total\s+due|amount\s+due)\s*[:\-]?\s*(?:INR|Rs\.?|₹)?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
     const dueAmt = amtM ? `₹${amtM[1]}` : '';
+    const dueNum = amtM ? Math.round(parseFloat(amtM[1].replace(/,/g, '')) || 0) : 0;
     const bankName = (hdrs.from || '').match(/(HDFC|ICICI|SBI|Axis|HSBC|BOB|AU|DCB)/i)?.[1]?.toUpperCase() || 'Credit Card';
-    seenCards[last4] = { bankName, last4, dueDt, dueAmt, msgId: m.id };
+    seenCards[last4] = { bankName, last4, dueDt, dueAmt, dueNum, msgId: m.id };
     Utilities.sleep(100);
   }
 
@@ -278,7 +289,7 @@ function checkCreditCardBillsForCalendar() {
     const tag = `[SpendLens:CC:${last4}]`;
     const dueStr = Utilities.formatDate(c.dueDt, 'Asia/Kolkata', 'dd MMM');
     const daysLeft = Math.round((c.dueDt - today) / 86400000);
-    const isPaid = paidCards.has(last4);
+    const isPaid = paidCards.has(last4) || (c.dueNum > 0 && paidAmounts.has(c.dueNum));
 
     // If paid, clean up today's/upcoming unpaid reminders for this card
     if (isPaid) {
