@@ -782,14 +782,53 @@ function renderOverview(scoped, a) {
     </div>
   `;
 
-  document.getElementById('recCountBadge').textContent = String(a.recommendations.length);
-  document.getElementById('recList').innerHTML = a.recommendations.length
-    ? a.recommendations.map(r => `
-        <div class="rec-item ${r.type}">
-          <div class="rec-title">${escapeHtml(r.title)}</div>
-          <div class="rec-detail">${escapeHtml(r.detail)}</div>
-        </div>
-      `).join('')
+  // Merge live Credit Card milestone & due-date nudges into Insights
+  const ccRecs = [];
+  for (const c of ccSummaries) {
+    const label = c.hasNickname ? c.nickname : c.account;
+    if (c.dueDay && !c.paidThisPeriod && c.daysUntilDue !== null && c.daysUntilDue <= 7) {
+      ccRecs.push({
+        type: 'warn',
+        action: 'wallets',
+        title: `${label} bill due ${c.daysUntilDue === 0 ? 'TODAY' : c.daysUntilDue === 1 ? 'TOMORROW' : `in ${c.daysUntilDue}d`} (${ordinal(c.dueDay)})`,
+        detail: `Current cycle billed: ${fmt(c.billedSpend)}${c.lastStatementDue > 0 ? ` • Statement due: ${fmt(c.lastStatementDue)}` : ''}.`
+      });
+    }
+    if (c.milestoneTarget > 0) {
+      if (c.milestoneRemaining === 0) {
+        ccRecs.push({
+          type: 'fix',
+          action: 'wallets',
+          title: `🎯 ${label} hit ${fmt(c.milestoneTarget)} ${c.milestoneShortTag} milestone!`,
+          detail: `Spent ${fmt(c.milestoneSpend)} in ${c.milestoneLabel}.`
+        });
+      } else if (c.milestonePct >= 60) {
+        ccRecs.push({
+          type: 'insight',
+          action: 'wallets',
+          title: `${label} is ${Math.round(c.milestonePct)}% toward ${fmt(c.milestoneTarget)} milestone`,
+          detail: `${fmt(c.milestoneRemaining)} left to hit your ${c.milestoneShortTag} target (${c.milestoneLabel}).`
+        });
+      }
+    }
+  }
+  const allRecs = [...ccRecs, ...(a.recommendations || [])];
+
+  document.getElementById('recCountBadge').textContent = String(allRecs.length);
+  document.getElementById('recList').innerHTML = allRecs.length
+    ? allRecs.map(r => {
+        const clickAttr = r.action === 'uncat'
+          ? `style="cursor:pointer;" onclick="closeInsights(); filterByCategory('UNCATEGORIZED')"`
+          : r.action === 'wallets'
+            ? `style="cursor:pointer;" onclick="closeInsights(); switchTab('wallets')"`
+            : '';
+        return `
+          <div class="rec-item ${r.type}" ${clickAttr}>
+            <div class="rec-title">${escapeHtml(r.title)}</div>
+            <div class="rec-detail">${escapeHtml(r.detail)}</div>
+          </div>
+        `;
+      }).join('')
     : '<p style="font-size:13px;color:var(--muted);">Everything looks clean! No anomalies detected.</p>';
 
   document.getElementById('insightsExtraStats').textContent =

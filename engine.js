@@ -1184,8 +1184,9 @@ const SpendEngine = (() => {
 
     // Actionable Recommendations
     const recommendations = buildRecommendations({
-      active, spends, totalSpend, totalIncome, axioRawSpend, totalExcludedCC,
-      byCategory, topMerchants, sub500Spends, sub500Total, walletLedger
+      active, spends, totalSpend, netPersonalSpend, totalReimbursements, totalIncome,
+      totalExcludedCC, byCategory, byDay, topMerchants,
+      sub500Count: sub500Spends.length, sub500Total, walletLedger, familyLedger
     });
 
     return {
@@ -1226,86 +1227,145 @@ const SpendEngine = (() => {
   function buildRecommendations(ctx) {
     const recs = [];
 
-    // 1. Axio misclassification catch
-    if (ctx.axioRawSpend > 0 && Math.abs(ctx.axioErrorDelta) >= 500) {
-      recs.push({
-        type: 'fix',
-        title: `Corrected ${fmtINR(Math.abs(ctx.axioErrorDelta))} in Axio misclassifications`,
-        detail: `Axio reported ${fmtINR(ctx.axioRawSpend)} as expenses, while your actual spend is ${fmtINR(ctx.totalSpend)} (after removing CC bill payments like PayZapp, self-transfers, and double-counted gift card top-ups).`
-      });
+    // 1. Spend pace & month-end projection
+    if (ctx.spends.length > 0 && ctx.totalSpend > 0) {
+      const dates = ctx.spends.map(t => t.date).filter(Boolean).sort();
+      const firstD = dates[0];
+      const lastD = dates[dates.length - 1];
+      const now = new Date();
+      const curYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      const isCurrentMonthOnly = firstD && lastD && firstD.slice(0, 7) === curYm && lastD.slice(0, 7) === curYm;
+      if (isCurrentMonthOnly && now.getDate() >= 3) {
+        const dayOfMonth = now.getDate();
+        const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+        const dailyAvg = ctx.netPersonalSpend / dayOfMonth;
+        const projected = dailyAvg * daysInMonth;
+        recs.push({
+          type: 'insight',
+          title: `Spend pace: ${fmtINR(dailyAvg)}/day → ~${fmtINR(projected)} this month`,
+          detail: `Based on ${fmtINR(ctx.netPersonalSpend)} net personal spend across ${dayOfMonth} of ${daysInMonth} days so far.`
+        });
+      } else if (ctx.byDay && ctx.byDay.length >= 2) {
+        const spanDays = Math.max(Math.round((new Date(lastD) - new Date(firstD)) / 86400000) + 1, 1);
+        const dailyAvg = ctx.netPersonalSpend / spanDays;
+        recs.push({
+          type: 'insight',
+          title: `Average daily spend: ${fmtINR(dailyAvg)}/day across ${spanDays} days`,
+          detail: `Net personal spend of ${fmtINR(ctx.netPersonalSpend)} across ${ctx.spends.length} transactions (${ctx.byDay.length} active spend days).`
+        });
+      }
     }
 
-    // 2. Duplicate alerts
-    const possibleDups = ctx.active.filter(t => t.flags.some(f => f.includes('Possible duplicate')));
-    if (possibleDups.length > 0) {
-      const dupMerchants = [...new Set(possibleDups.map(t => `${t.place} (${fmtINR(t.amount)} on ${t.date})`))];
-      recs.push({
-        type: 'warn',
-        title: `${possibleDups.length / 2 >= 1 ? Math.ceil(possibleDups.length / 2) : 1} possible duplicate entry detected`,
-        detail: `Check ${dupMerchants.slice(0, 2).join(', ')} — logged twice in the exact same minute. Mark one as Transfer/Excluded if it was a duplicate SMS.`
-      });
+    // 2. Weekend vs Weekday spend habit
+    if (ctx.byDay && ctx.byDay.length >= 6) {
+      let wkndTotal = 0, wkndDays = 0, wkdyTotal = 0, wkdyDays = 0;
+      for (const d of ctx.byDay) {
+        const dow = new Date(d.date + 'T00:00:00').getDay();
+        if (dow === 0 || dow === 6) { wkndTotal += d.amount; wkndDays++; }
+        else { wkdyTotal += d.amount; wkdyDays++; }
+      }
+      if (wkndDays >= 2 && wkdyDays >= 3) {
+        const wkndAvg = wkndTotal / wkndDays;
+        const wkdyAvg = wkdyTotal / wkdyDays;
+        if (wkndAvg > wkdyAvg * 1.35) {
+          const pctMore = Math.round(((wkndAvg / Math.max(wkdyAvg, 1)) - 1) * 100);
+          recs.push({
+            type: 'save',
+            title: `Weekends cost ${pctMore}% more per day (${fmtINR(wkndAvg)} vs ${fmtINR(wkdyAvg)})`,
+            detail: `Weekend spends totaled ${fmtINR(wkndTotal)} across ${wkndDays} days — mostly dining, outings, or online orders.`
+          });
+        }
+      }
     }
 
-    // 3. Uncategorized cleanup
+    // 3. Uncategorized cleanup (clickable)
     const uncat = ctx.spends.filter(t => t.category === 'UNCATEGORIZED');
     if (uncat.length > 0) {
       const uncatAmt = uncat.reduce((s, t) => s + t.amount, 0);
       recs.push({
         type: 'action',
-        title: `${uncat.length} uncategorized spends (${fmtINR(uncatAmt)})`,
-        detail: `Click any UNCATEGORIZED row in Transactions and check "Remember merchant" so it never shows up uncategorized again.`
+        action: 'uncat',
+        title: `${uncat.length} uncategorized spend${uncat.length === 1 ? '' : 's'} (${fmtINR(uncatAmt)})`,
+        detail: `Tap to open UNCATEGORIZED transactions — edit once with "Remember for this merchant" to auto-classify going forward.`
       });
     }
 
-    // 4. Sub-₹500 micro-spend habit
-    if (ctx.sub500Count >= 5) {
-      const pct = ctx.totalSpend ? Math.round((ctx.sub500Total / ctx.totalSpend) * 100) : 0;
-      recs.push({
-        type: 'insight',
-        title: `${ctx.sub500Count} small spends under ₹500 totaled ${fmtINR(ctx.sub500Total)} (${pct}%)`,
-        detail: `Since banks only email alerts below ₹500 now, running Gmail Sync weekly keeps these micro-spends visible and prevents blind spots.`
-      });
-    }
-
-    // 5. Online Food delivery & Dining Out insights
+    // 4. Online Food delivery, Dining Out & Groceries comparison
     const onlineFood = ctx.byCategory.find(c => c.category === 'ONLINE FOOD');
+    const dining = ctx.byCategory.find(c => c.category === 'RESTAURANTS & DINING');
+    const groceries = ctx.byCategory.find(c => c.category === 'GROCERIES');
     if (onlineFood && ctx.totalSpend > 0 && onlineFood.pct >= 8) {
       const ofTx = ctx.spends.filter(t => t.category === 'ONLINE FOOD');
       const avgOrder = ofTx.length ? onlineFood.amount / ofTx.length : 0;
       recs.push({
         type: 'save',
-        title: `Online Food delivery is ${Math.round(onlineFood.pct)}% of spend (${fmtINR(onlineFood.amount)} across ${ofTx.length} orders)`,
-        detail: `Average Swiggy/Zomato order is ${fmtINR(avgOrder)}. Trimming 3–4 delivery orders/month saves ~${fmtINR(avgOrder * 3.5)}/month.`
+        title: `Online Food is ${Math.round(onlineFood.pct)}% of spend (${fmtINR(onlineFood.amount)} • ${ofTx.length} orders)`,
+        detail: `Avg delivery order: ${fmtINR(avgOrder)}. Trimming 3–4 orders/month saves ~${fmtINR(avgOrder * 3.5)}/month.`
       });
     }
-    const dining = ctx.byCategory.find(c => c.category === 'RESTAURANTS & DINING');
-    if (dining && ctx.totalSpend > 0 && dining.pct >= 10) {
-      const dTx = ctx.spends.filter(t => t.category === 'RESTAURANTS & DINING');
+    if (dining && groceries && dining.amount + (onlineFood?.amount || 0) > groceries.amount * 1.5 && dining.amount >= 1500) {
       recs.push({
         type: 'insight',
-        title: `Restaurants & Dining is ${Math.round(dining.pct)}% of spend (${fmtINR(dining.amount)} across ${dTx.length} visits)`,
-        detail: `Tracked separately from online food delivery and groceries so you can see true eating-out habits.`
+        title: `Eating out & delivery (${fmtINR(dining.amount + (onlineFood?.amount || 0))}) vs Groceries (${fmtINR(groceries.amount)})`,
+        detail: `Restaurants & Dining: ${fmtINR(dining.amount)} • Online Food: ${fmtINR(onlineFood?.amount || 0)} • Groceries: ${fmtINR(groceries.amount)}.`
       });
     }
 
-    // 6. Wallet / Gift card balance check
-    for (const w of ctx.walletLedger) {
-      if (w.loaded > 0 && w.remaining > 500) {
+    // 5. Sub-₹500 micro-spends
+    if (ctx.sub500Count >= 5) {
+      const pct = ctx.totalSpend ? Math.round((ctx.sub500Total / ctx.totalSpend) * 100) : 0;
+      recs.push({
+        type: 'insight',
+        title: `${ctx.sub500Count} small spends under ₹500 totaled ${fmtINR(ctx.sub500Total)} (${pct}%)`,
+        detail: `Small UPI, cab/auto, and snack spends add up quickly — avg ${fmtINR(ctx.sub500Total / ctx.sub500Count)} per txn.`
+      });
+    }
+
+    // 6. Family & Splitwise net balance
+    if (ctx.familyLedger && ctx.familyLedger.length > 0) {
+      const sent = ctx.familyLedger.reduce((s, f) => s + f.sent, 0);
+      const recv = ctx.familyLedger.reduce((s, f) => s + f.received, 0);
+      if (sent > 0 || recv > 0) {
+        const net = sent - recv;
         recs.push({
-          type: 'insight',
-          title: `${w.name} has ${fmtINR(w.remaining)} unspent voucher balance`,
-          detail: `Loaded ${fmtINR(w.loaded)} via gift cards and spent ${fmtINR(w.spent)} so far. Great for CC reward points — just make sure you use it before buying more vouchers.`
+          type: 'fix',
+          action: 'wallets',
+          title: `Family & Splitwise: ${net >= 0 ? `Net out ${fmtINR(net)}` : `Net back ${fmtINR(Math.abs(net))}`}`,
+          detail: `Sent ${fmtINR(sent)} and received ${fmtINR(recv)} back — reimbursements are automatically offset from your Net Personal Spend.`
         });
       }
     }
 
-    // 7. Concentration in top category
+    // 7. Wallet / Gift card balance check
+    for (const w of ctx.walletLedger) {
+      if (w.loaded > 0 && w.remaining > 500) {
+        recs.push({
+          type: 'insight',
+          action: 'wallets',
+          title: `${w.name} has ~${fmtINR(w.remaining)} unspent balance`,
+          detail: `Loaded ${fmtINR(w.loaded)} via vouchers and spent ${fmtINR(w.spent)} so far. Use this balance before buying new vouchers.`
+        });
+      }
+    }
+
+    // 8. Duplicate alerts
+    const possibleDups = ctx.active.filter(t => t.flags.some(f => f.includes('Possible duplicate')));
+    if (possibleDups.length > 0) {
+      const dupMerchants = [...new Set(possibleDups.map(t => `${t.place} (${fmtINR(t.amount)} on ${t.date})`))];
+      recs.push({
+        type: 'warn',
+        title: `${Math.max(Math.ceil(possibleDups.length / 2), 1)} possible duplicate transaction detected`,
+        detail: `Check ${dupMerchants.slice(0, 2).join(', ')} — logged twice in the same minute. Mark one as Transfer/Excluded if it's a duplicate.`
+      });
+    }
+
+    // 9. Concentration in top category
     if (ctx.byCategory.length > 0 && ctx.byCategory[0].pct >= 35) {
       const top = ctx.byCategory[0];
       recs.push({
         type: 'insight',
-        title: `${top.category} accounts for ${Math.round(top.pct)}% of total spend (${fmtINR(top.amount)})`,
-        detail: `Top merchant overall: ${ctx.topMerchants[0]?.merchant || '-'} (${fmtINR(ctx.topMerchants[0]?.amount || 0)}).`
+        title: `${top.category} makes up ${Math.round(top.pct)}% of spend (${fmtINR(top.amount)})`,
+        detail: `Top merchant overall: ${ctx.topMerchants[0]?.merchant || '—'} (${fmtINR(ctx.topMerchants[0]?.amount || 0)}).`
       });
     }
 
