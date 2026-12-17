@@ -703,6 +703,14 @@ const SpendEngine = (() => {
       }
 
       // 1g. Custom & Built-in Rules
+      // Combo rule: HSBC Credit Card + Amazon / Amazon Pay -> Bills & Utilities (Electricity, Water, etc.)
+      if (!tx.walletId && /HSBC/i.test(acctUpper) && /AMAZON/i.test(placeUpper)) {
+        tx.kind = 'expense';
+        tx.category = 'BILLS & UTILITIES';
+        tx.kindReason = 'Rule: HSBC + Amazon (Utilities)';
+        continue;
+      }
+
       // Preserve offline Axio GROCERIES unless overridden by a higher-priority non-expense rule (like CC bill/wallet top-up)
       const isAxioGroceries = tx.source === 'axio' && axioCatUpper === 'GROCERIES';
       let matchedRule = null;
