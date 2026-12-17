@@ -118,6 +118,21 @@ function populateSyncConfigUI() {
 }
 
 let syncAbortFlag = false;
+let syncLogs = [];
+
+function addSyncLog(msg) {
+  const ts = new Date().toTimeString().slice(0, 8);
+  const safeMsg = String(msg || '').replace(/token=[^&\s]+/gi, 'token=***');
+  syncLogs.push(`[${ts}] ${safeMsg}`);
+  if (syncLogs.length > 80) syncLogs = syncLogs.slice(-80);
+  const pre = document.getElementById('syncLogPre');
+  const cnt = document.getElementById('syncLogCount');
+  if (pre) {
+    pre.textContent = syncLogs.join('\n');
+    pre.scrollTop = pre.scrollHeight;
+  }
+  if (cnt) cnt.textContent = String(syncLogs.length);
+}
 
 function formatGmailDate(d) {
   return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
@@ -189,6 +204,8 @@ async function runLiveGmailSync(silent = false, resume = false) {
     if (!silent && navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen');
   } catch {}
 
+  addSyncLog(`START sync: totalDays=${totalDays}, resume=${resume}, chunks=${chunks.length}, online=${navigator.onLine}, ua=${/Android/i.test(navigator.userAgent) ? 'Android' : 'Desktop'}`);
+
   try {
     for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
       if (syncAbortFlag) break;
@@ -212,14 +229,26 @@ async function runLiveGmailSync(silent = false, resume = false) {
         // Gentle auto-retry up to 4 times with 10s / 20s / 30s cooldown on Gmail quota or network blips
         let data = null;
         for (let attempt = 1; attempt <= 4; attempt++) {
+          const t0 = Date.now();
           try {
+            addSyncLog(`REQ c${cIdx + 1}/${chunks.length} p${pageNum} (${chunk.label}) try ${attempt}/4`);
             const resp = await fetch(`${url.trim()}${sep}${q.toString()}`);
-            data = await resp.json();
+            const ms = Date.now() - t0;
+            const rawText = await resp.text();
+            try {
+              data = JSON.parse(rawText);
+            } catch {
+              const snippet = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+              throw new Error(`HTTP ${resp.status} non-JSON (${ms}ms): ${snippet}`);
+            }
+            addSyncLog(`RES HTTP ${resp.status} (${ms}ms): ok=${!!data.ok}, count=${data.count ?? 0}, hasNext=${!!data.nextPageToken}${data.error ? `, err=${data.error}` : ''}`);
             if (data.error && /quota|rate|limit/i.test(data.error) && attempt < 4) {
               throw new Error(data.error);
             }
             break;
           } catch (fetchErr) {
+            const ms = Date.now() - t0;
+            addSyncLog(`ERR try ${attempt}/4 (${ms}ms, online=${navigator.onLine}, vis=${document.visibilityState}): ${fetchErr.name}: ${fetchErr.message}`);
             if (attempt === 4 || syncAbortFlag) throw fetchErr;
             const waitSec = attempt * 10;
             if (progText) progText.textContent = `Gmail cooldown (${waitSec}s) — retry ${attempt + 1}/4 on chunk ${cIdx + 1}/${chunks.length}…`;
@@ -238,6 +267,7 @@ async function runLiveGmailSync(silent = false, resume = false) {
         const res = mergeRawTransactions(parsed);
         totalAdded += res.added;
         totalSkipped += res.skipped;
+        addSyncLog(`PARSED ${items.length} emails -> +${res.added} new, ${res.skipped} dup, ${items.length - parsed.length} ignored`);
 
         // Save progress after every page/chunk!
         state.syncConfig.lastSyncedAt = new Date().toISOString();
@@ -1285,6 +1315,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.getElementById('syncGmailBtn').addEventListener('click', () => runLiveGmailSync(false, false));
   document.getElementById('resumeSyncBtn').addEventListener('click', () => runLiveGmailSync(false, true));
+  document.getElementById('copySyncLogBtn').addEventListener('click', () => {
+    const text = syncLogs.join('\n') || 'No sync logs yet.';
+    navigator.clipboard?.writeText(text).then(() => showToast('Sync log copied (token redacted)!')).catch(() => showToast('Select & copy from the box below.'));
+  });
+  document.getElementById('clearSyncLogBtn').addEventListener('click', () => {
+    syncLogs = [];
+    document.getElementById('syncLogPre').textContent = '';
+    document.getElementById('syncLogCount').textContent = '0';
+  });
   document.getElementById('stopSyncBtn').addEventListener('click', () => {
     syncAbortFlag = true;
     showToast('Pausing after current chunk…');

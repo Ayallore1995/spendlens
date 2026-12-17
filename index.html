@@ -428,6 +428,16 @@
           </div>
           <div class="bar-track"><div class="bar-fill" id="syncProgressBar" style="width:0%;"></div></div>
         </div>
+        <details id="syncLogDetails" style="margin-top:12px;">
+          <summary style="font-size:12.5px;color:var(--muted);cursor:pointer;display:flex;justify-content:space-between;align-items:center;">
+            <span>🔍 Sync Diagnostics Log (<span id="syncLogCount">0</span>)</span>
+          </summary>
+          <div style="margin-top:8px;display:flex;gap:8px;margin-bottom:6px;">
+            <button class="btn btn-sm" id="copySyncLogBtn" type="button">📋 Copy Log (token redacted)</button>
+            <button class="btn btn-sm" id="clearSyncLogBtn" type="button">Clear</button>
+          </div>
+          <pre id="syncLogPre" style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:11px;max-height:200px;overflow:auto;white-space:pre-wrap;word-break:break-word;color:var(--muted);"></pre>
+        </details>
       </div>
     </section>
   </div>
