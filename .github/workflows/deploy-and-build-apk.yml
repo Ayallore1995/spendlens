@@ -90,6 +90,8 @@ jobs:
 
       - name: Build Debug APK (sideloadable, no Play Store needed)
         run: |
+          # Use Google's official Maven Central mirror first to avoid Maven Central 429s on GitHub runners
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2" }\n        mavenCentral()|g' android/build.gradle
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
