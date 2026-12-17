@@ -1,0 +1,1100 @@
+/* ==========================================================================
+   SpendLens — UI Controller & Local Persistence
+   ========================================================================== */
+
+const STORAGE_KEY = 'spendlens_v1_state';
+
+const DEFAULT_SYNC_URL = '';
+
+let state = {
+  ownerName: '',
+  rawTransactions: [],
+  transactions: [],
+  rules: [...SpendEngine.DEFAULT_RULES],
+  merchantMemory: {},
+  wallets: [...SpendEngine.DEFAULT_WALLETS],
+  syncConfig: { url: DEFAULT_SYNC_URL, token: '', days: 14, autoSync: false, lastSyncedAt: '' }
+};
+
+let editingTxId = null;
+let selectedDrilldownCategory = null;
+let lastAnalytics = null;
+let hasInitializedPeriod = false;
+const CHART_COLORS = ['#6c8cff', '#34d399', '#c084fc', '#fbbf24', '#f87171', '#38bdf8', '#fb923c', '#a3e635', '#f472b6', '#2dd4bf'];
+
+function loadState() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      state.ownerName = parsed.ownerName || '';
+      state.rawTransactions = parsed.rawTransactions || [];
+      // Remove deprecated merged rules if present and auto-merge new built-in rules
+      const savedRules = (parsed.rules && parsed.rules.length ? parsed.rules : [...SpendEngine.DEFAULT_RULES])
+        .filter(r => r.id !== 'r_food' && r.id !== 'r_travel')
+        .map(r => r.id === 'r_fastag' && r.category === 'TRAVEL' ? { ...r, category: 'CAB / AUTO / COMMUTE' } : r);
+      const savedIds = new Set(savedRules.map(r => r.id));
+      const newBuiltins = SpendEngine.DEFAULT_RULES.filter(r => !savedIds.has(r.id));
+      state.rules = [...newBuiltins, ...savedRules];
+      state.merchantMemory = parsed.merchantMemory || {};
+      state.wallets = parsed.wallets && parsed.wallets.length
+        ? parsed.wallets.map(w => {
+            if ((w.id === 'swiggy_money' || w.id === 'zomato_credits') && w.defaultCategory === 'FOOD & DRINKS') {
+              return { ...w, defaultCategory: 'ONLINE FOOD' };
+            }
+            if (w.id === 'uber_cash' && w.defaultCategory === 'TRAVEL') {
+              return { ...w, defaultCategory: 'CAB / AUTO / COMMUTE' };
+            }
+            return w;
+          })
+        : [...SpendEngine.DEFAULT_WALLETS];
+      state.syncConfig = { url: DEFAULT_SYNC_URL, token: '', days: 14, autoSync: false, lastSyncedAt: '', ...(parsed.syncConfig || {}) };
+      if (!state.syncConfig.url) state.syncConfig.url = DEFAULT_SYNC_URL;
+    }
+  } catch (e) {
+    console.error('Failed to load state:', e);
+  }
+  populateSyncConfigUI();
+  reclassifyAndRender();
+  if (state.syncConfig.autoSync && state.syncConfig.url && state.syncConfig.token) {
+    runLiveGmailSync(true);
+  }
+}
+
+function saveState() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      ownerName: state.ownerName,
+      rawTransactions: state.rawTransactions,
+      rules: state.rules,
+      merchantMemory: state.merchantMemory,
+      wallets: state.wallets,
+      syncConfig: state.syncConfig
+    }));
+  } catch (e) {
+    console.error('Failed to save state:', e);
+  }
+}
+
+function populateSyncConfigUI() {
+  const urlEl = document.getElementById('syncUrlInput');
+  if (!urlEl) return;
+  urlEl.value = state.syncConfig.url || '';
+  document.getElementById('syncTokenInput').value = state.syncConfig.token || '';
+  document.getElementById('syncDaysSelect').value = String(state.syncConfig.days || 14);
+  document.getElementById('autoSyncOnOpen').checked = !!state.syncConfig.autoSync;
+  const badge = document.getElementById('syncStatusBadge');
+  if (state.syncConfig.url && state.syncConfig.token) {
+    badge.textContent = state.syncConfig.lastSyncedAt
+      ? `Last synced: ${new Date(state.syncConfig.lastSyncedAt).toLocaleString()}`
+      : 'Ready to sync';
+    badge.className = 'kpi-badge badge-green';
+  } else {
+    badge.textContent = 'Not configured';
+    badge.className = 'kpi-badge badge-muted';
+  }
+}
+
+async function runLiveGmailSync(silent = false) {
+  const { url, token, days } = state.syncConfig;
+  if (!url || !token) {
+    switchTab('import');
+    showToast('Paste your Apps Script Web App URL & Secret Token below to enable 1-click sync.');
+    return;
+  }
+  const btn = document.getElementById('syncGmailBtn');
+  const origText = btn.textContent;
+  btn.textContent = '⏳ Syncing...';
+  btn.disabled = true;
+
+  try {
+    const sep = url.includes('?') ? '&' : '?';
+    const fullUrl = `${url.trim()}${sep}token=${encodeURIComponent(token.trim())}&days=${encodeURIComponent(days || 14)}`;
+    const resp = await fetch(fullUrl);
+    const data = await resp.json();
+    if (data.error) throw new Error(data.error);
+
+    const items = Array.isArray(data.items) ? data.items : [];
+    let ignored = 0;
+    const parsed = [];
+    for (const item of items) {
+      const p = SpendEngine.parseBankEmail(item);
+      if (p) parsed.push(p);
+      else ignored++;
+    }
+    const res = mergeRawTransactions(parsed);
+    state.syncConfig.lastSyncedAt = new Date().toISOString();
+    saveState();
+    populateSyncConfigUI();
+    reclassifyAndRender();
+
+    if (!silent || res.added > 0) {
+      showToast(`Gmail Synced! +${res.added} new • ${res.skipped} already in app${ignored ? ` • ${ignored} ignored` : ''}`);
+    }
+  } catch (err) {
+    showToast(`Sync failed: ${err.message}`);
+  } finally {
+    btn.textContent = origText;
+    btn.disabled = false;
+  }
+}
+
+function reclassifyAndRender() {
+  state.transactions = SpendEngine.classifyAll(state.rawTransactions, {
+    rules: state.rules,
+    merchantMemory: state.merchantMemory,
+    wallets: state.wallets,
+    ownerName: state.ownerName
+  });
+  populateMonthFilter();
+  renderAll();
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+function switchTab(tabName) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === `tab-${tabName}`));
+}
+
+function getScopedTransactions() {
+  const period = document.getElementById('monthFilter').value;
+  const customWrap = document.getElementById('customDateWrap');
+  if (customWrap) customWrap.style.display = period === 'CUSTOM' ? 'flex' : 'none';
+
+  if (period === 'ALL') return state.transactions;
+
+  const today = new Date();
+  const isoToday = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+  if (period === 'LAST_7D' || period === 'LAST_30D' || period === 'LAST_90D') {
+    const days = period === 'LAST_7D' ? 7 : period === 'LAST_30D' ? 30 : 90;
+    const cutoff = new Date(today.getTime() - days * 86400000);
+    const isoCut = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, '0')}-${String(cutoff.getDate()).padStart(2, '0')}`;
+    return state.transactions.filter(t => t.date >= isoCut && t.date <= isoToday);
+  }
+
+  if (period === 'THIS_FY') {
+    const fyStartYear = today.getMonth() >= 3 ? today.getFullYear() : today.getFullYear() - 1;
+    const fyStart = `${fyStartYear}-04-01`;
+    const fyEnd = `${fyStartYear + 1}-03-31`;
+    return state.transactions.filter(t => t.date >= fyStart && t.date <= fyEnd);
+  }
+
+  if (period === 'CUSTOM') {
+    const from = document.getElementById('dateFrom').value;
+    const to = document.getElementById('dateTo').value;
+    return state.transactions.filter(t => (!from || t.date >= from) && (!to || t.date <= to));
+  }
+
+  // Specific YYYY-MM month
+  return state.transactions.filter(t => t.date.startsWith(period));
+}
+
+function populateMonthFilter() {
+  const sel = document.getElementById('monthFilter');
+  const prev = sel.value;
+  const months = [...new Set(state.transactions.map(t => t.date.slice(0, 7)))].sort().reverse();
+  const now = new Date();
+  const curMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+  const monthOpts = months.map((m, idx) => {
+    const label = m === curMonth ? `${m} (Current Month)` : idx === 0 ? `${m} (Latest)` : m;
+    return `<option value="${m}">${label}</option>`;
+  }).join('');
+
+  sel.innerHTML =
+    `<optgroup label="Months">${monthOpts || `<option value="${curMonth}">${curMonth} (Current Month)</option>`}</optgroup>` +
+    `<optgroup label="Quick Ranges">
+      <option value="LAST_7D">Last 7 Days</option>
+      <option value="LAST_30D">Last 30 Days</option>
+      <option value="LAST_90D">Last 3 Months</option>
+      <option value="THIS_FY">This Financial Year (Apr–Mar)</option>
+      <option value="CUSTOM">Custom Date Range…</option>
+      <option value="ALL">All Time (${months.length} mo)</option>
+    </optgroup>`;
+
+  const quickVals = ['LAST_7D', 'LAST_30D', 'LAST_90D', 'THIS_FY', 'CUSTOM', 'ALL'];
+  if (!hasInitializedPeriod && months.length > 0) {
+    sel.value = months.includes(curMonth) ? curMonth : months[0];
+    hasInitializedPeriod = true;
+  } else if (months.includes(prev) || quickVals.includes(prev)) {
+    sel.value = prev;
+  } else if (months.length > 0) {
+    sel.value = months.includes(curMonth) ? curMonth : months[0];
+  }
+}
+
+function renderAll() {
+  const scoped = getScopedTransactions();
+  const analytics = SpendEngine.computeAnalytics(scoped, state.wallets);
+  lastAnalytics = analytics;
+  document.getElementById('txCountBadge').textContent = scoped.length ? `(${scoped.length})` : '';
+
+  renderOverview(scoped, analytics);
+  renderBreakdown(analytics);
+  renderTransactions(scoped);
+  renderWallets(analytics);
+  renderRulesAndMemory();
+}
+
+// =========================================================================
+// Overview Rendering
+// =========================================================================
+function renderOverview(scoped, a) {
+  const empty = document.getElementById('overviewEmpty');
+  const content = document.getElementById('overviewContent');
+  if (scoped.length === 0) {
+    empty.style.display = 'block';
+    content.style.display = 'none';
+    return;
+  }
+  empty.style.display = 'none';
+  content.style.display = 'block';
+
+  const fmt = SpendEngine.fmtINR;
+  const axioBadge = a.axioRawSpend > 0 && Math.abs(a.axioErrorDelta) >= 100
+    ? `<span class="kpi-badge badge-green">Axio said ${fmt(a.axioRawSpend)} (${a.axioErrorDelta > 0 ? 'fixed +' : 'fixed '}${fmt(Math.abs(a.axioErrorDelta))})</span>`
+    : `<span class="kpi-badge badge-blue">${a.spendCount} real spends</span>`;
+
+  document.getElementById('kpiGrid').innerHTML = `
+    <div class="card">
+      <div class="kpi-label">Net Personal Spend</div>
+      <div class="kpi-value">${fmt(a.netPersonalSpend)}</div>
+      <div class="kpi-sub">Gross: ${fmt(a.totalSpend)}${a.totalReimbursements > 0 ? ` • Splitwise/Family back: -${fmt(a.totalReimbursements)}` : ''}</div>
+      ${axioBadge}
+    </div>
+    <div class="card">
+      <div class="kpi-label">Income & Net Savings</div>
+      <div class="kpi-value" style="color:${a.netSavings >= 0 ? 'var(--green)' : 'var(--red)'};">${fmt(a.netSavings)}</div>
+      <div class="kpi-sub">Income: ${fmt(a.totalIncome)}</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Sub-₹500 Spends</div>
+      <div class="kpi-value">${fmt(a.sub500Total)}</div>
+      <div class="kpi-sub">${a.sub500Count} transactions below ₹500</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Excluded (CC Bills & Transfers)</div>
+      <div class="kpi-value">${fmt(a.totalExcludedCC + a.totalExcludedTransfers)}</div>
+      <div class="kpi-sub">CC Bills: ${fmt(a.totalExcludedCC)} • Transfers: ${fmt(a.totalExcludedTransfers)}</div>
+    </div>
+  `;
+
+  // Highlights: Where your money goes most
+  const topCat = a.byCategory[0];
+  const topMerch = a.allMerchants[0];
+  const freqMerch = a.mostFrequentMerchant;
+  const bigTx = a.biggestTx;
+  document.getElementById('highlightGrid').innerHTML = `
+    <div class="highlight-card" onclick="${topCat ? `openCategoryInBreakdown('${escapeJs(topCat.category)}')` : ''}">
+      <div class="hl-kicker">Spent Most On (Category)</div>
+      <div class="hl-main">${topCat ? escapeHtml(topCat.category) : '—'}</div>
+      <div class="hl-sub">${topCat ? `${fmt(topCat.amount)} (${topCat.pct.toFixed(1)}%)` : 'No data'}</div>
+    </div>
+    <div class="highlight-card" onclick="${topMerch ? `filterByMerchant('${escapeJs(topMerch.merchant)}')` : ''}">
+      <div class="hl-kicker">Top Merchant (By Spend)</div>
+      <div class="hl-main">${topMerch ? escapeHtml(topMerch.merchant) : '—'}</div>
+      <div class="hl-sub">${topMerch ? `${fmt(topMerch.amount)} across ${topMerch.count} txn${topMerch.count > 1 ? 's' : ''}` : 'No data'}</div>
+    </div>
+    <div class="highlight-card" onclick="${freqMerch ? `filterByMerchant('${escapeJs(freqMerch.merchant)}')` : ''}">
+      <div class="hl-kicker">Most Frequent Merchant</div>
+      <div class="hl-main">${freqMerch ? escapeHtml(freqMerch.merchant) : '—'}</div>
+      <div class="hl-sub">${freqMerch ? `${freqMerch.count} visits • ${fmt(freqMerch.amount)} total` : 'No data'}</div>
+    </div>
+    <div class="highlight-card" onclick="${bigTx ? `filterByMerchant('${escapeJs(bigTx.merchantKey)}')` : ''}">
+      <div class="hl-kicker">Biggest Single Spend</div>
+      <div class="hl-main">${bigTx ? escapeHtml(bigTx.place) : '—'}</div>
+      <div class="hl-sub">${bigTx ? `${fmt(bigTx.amount)} on ${bigTx.date}` : 'No data'}</div>
+    </div>
+  `;
+
+  // Recommendations
+  document.getElementById('recCountBadge').textContent = `${a.recommendations.length} insights`;
+  document.getElementById('recList').innerHTML = a.recommendations.length
+    ? a.recommendations.map(r => `
+        <div class="rec-item ${r.type}">
+          <div class="rec-title">${escapeHtml(r.title)}</div>
+          <div class="rec-detail">${escapeHtml(r.detail)}</div>
+        </div>
+      `).join('')
+    : '<p style="font-size:13px;color:var(--muted);">Everything looks clean! No anomalies detected.</p>';
+
+  // Category Bars
+  const catColors = ['#6c8cff', '#34d399', '#c084fc', '#fbbf24', '#f87171', '#38bdf8', '#fb923c', '#a3e635'];
+  const maxCat = a.byCategory[0]?.amount || 1;
+  document.getElementById('categoryBars').innerHTML = a.byCategory.map((c, idx) => `
+    <div class="bar-item" onclick="filterByCategory('${escapeJs(c.category)}')">
+      <div class="bar-row">
+        <span class="bar-label">${escapeHtml(c.category)}</span>
+        <span class="bar-val">${fmt(c.amount)} (${c.pct.toFixed(1)}%)</span>
+      </div>
+      <div class="bar-track">
+        <div class="bar-fill" style="width:${(c.amount / maxCat) * 100}%;background:${catColors[idx % catColors.length]};"></div>
+      </div>
+    </div>
+  `).join('') || '<p style="color:var(--muted);font-size:13px;">No spend data.</p>';
+
+  // Bank Bars
+  const maxBank = a.byBank[0]?.amount || 1;
+  document.getElementById('bankBars').innerHTML = a.byBank.map((b, idx) => `
+    <div class="bar-item" onclick="filterByBank('${escapeJs(b.bank)}')">
+      <div class="bar-row">
+        <span class="bar-label">${escapeHtml(b.bank)}</span>
+        <span class="bar-val">${fmt(b.amount)} (${b.pct.toFixed(1)}%)</span>
+      </div>
+      <div class="bar-track">
+        <div class="bar-fill" style="width:${(b.amount / maxBank) * 100}%;background:${catColors[(idx + 2) % catColors.length]};"></div>
+      </div>
+    </div>
+  `).join('') || '<p style="color:var(--muted);font-size:13px;">No bank data.</p>';
+
+  // Top Merchants
+  document.getElementById('topMerchantsBody').innerHTML = a.topMerchants.map(m => `
+    <tr>
+      <td><strong>${escapeHtml(m.merchant)}</strong></td>
+      <td><span class="kpi-badge badge-muted">${escapeHtml(m.category)}</span></td>
+      <td>${m.count}</td>
+      <td class="amt">${fmt(m.amount)}</td>
+    </tr>
+  `).join('') || '<tr><td colspan="4" style="color:var(--muted);text-align:center;">No merchants yet.</td></tr>';
+}
+
+function filterByCategory(cat) {
+  document.getElementById('categoryFilter').value = cat;
+  document.getElementById('kindFilter').value = 'SPEND';
+  switchTab('transactions');
+  renderTransactions(getScopedTransactions());
+}
+
+function filterByBank(bank) {
+  document.getElementById('bankFilter').value = bank;
+  document.getElementById('kindFilter').value = 'SPEND';
+  switchTab('transactions');
+  renderTransactions(getScopedTransactions());
+}
+
+function filterByMerchant(merchant) {
+  document.getElementById('searchInput').value = merchant;
+  document.getElementById('kindFilter').value = 'SPEND';
+  document.getElementById('categoryFilter').value = 'ALL';
+  document.getElementById('bankFilter').value = 'ALL';
+  switchTab('transactions');
+  renderTransactions(getScopedTransactions());
+}
+
+function filterByDay(dateStr) {
+  document.getElementById('searchInput').value = '';
+  document.getElementById('kindFilter').value = 'SPEND';
+  document.getElementById('categoryFilter').value = 'ALL';
+  document.getElementById('bankFilter').value = 'ALL';
+  switchTab('transactions');
+  // Put date into search? Search checks place/account/category/note, so let's also allow date in search!
+  document.getElementById('searchInput').value = dateStr;
+  renderTransactions(getScopedTransactions());
+}
+
+function openCategoryInBreakdown(cat) {
+  selectedDrilldownCategory = cat;
+  switchTab('breakdown');
+  if (lastAnalytics) renderBreakdown(lastAnalytics);
+}
+
+// =========================================================================
+// Breakdown & Merchants Tab Rendering
+// =========================================================================
+function renderBreakdown(a) {
+  const fmt = SpendEngine.fmtINR;
+  const cats = a.byCategory || [];
+
+  // Default drilldown to top category
+  if (!selectedDrilldownCategory || !a.categoryDetails[selectedDrilldownCategory]) {
+    selectedDrilldownCategory = cats[0]?.category || null;
+  }
+
+  // 1. SVG Donut Chart
+  const r = 74;
+  const c = 2 * Math.PI * r;
+  let offset = 0;
+  const circles = cats.map((item, idx) => {
+    const frac = a.totalSpend ? item.amount / a.totalSpend : 0;
+    const dash = Math.max(frac * c, 0);
+    const color = CHART_COLORS[idx % CHART_COLORS.length];
+    const active = item.category === selectedDrilldownCategory;
+    const el = `<circle cx="105" cy="105" r="${r}" fill="none" stroke="${color}" stroke-width="${active ? 30 : 24}"
+      stroke-dasharray="${dash} ${c - dash}" stroke-dashoffset="${-offset}"
+      style="cursor:pointer;transition:stroke-width 0.15s;" onclick="selectDrilldown('${escapeJs(item.category)}')"></circle>`;
+    offset += dash;
+    return el;
+  }).join('');
+
+  document.getElementById('donutChartBox').innerHTML = `
+    <svg viewBox="0 0 210 210" width="210" height="210" style="transform:rotate(-90deg);">
+      <circle cx="105" cy="105" r="${r}" fill="none" stroke="var(--surface-2)" stroke-width="24"></circle>
+      ${circles}
+    </svg>
+    <div class="donut-center">
+      <span class="donut-center-lbl">Total Spend</span>
+      <span class="donut-center-val">${fmt(a.totalSpend)}</span>
+    </div>
+  `;
+
+  document.getElementById('donutLegend').innerHTML = cats.map((item, idx) => `
+    <div class="legend-row ${item.category === selectedDrilldownCategory ? 'active' : ''}" onclick="selectDrilldown('${escapeJs(item.category)}')">
+      <div class="legend-left">
+        <span class="legend-dot" style="background:${CHART_COLORS[idx % CHART_COLORS.length]};"></span>
+        <span class="legend-name">${escapeHtml(item.category)}</span>
+      </div>
+      <span style="white-space:nowrap;color:var(--muted);">${fmt(item.amount)} (${item.pct.toFixed(1)}%)</span>
+    </div>
+  `).join('') || '<p style="color:var(--muted);font-size:13px;">No spend data yet.</p>';
+
+  // 2. Category Drilldown Panel
+  const ddTitle = document.getElementById('drilldownTitle');
+  const ddBtn = document.getElementById('drilldownViewTxBtn');
+  const ddBody = document.getElementById('drilldownBody');
+  if (selectedDrilldownCategory && a.categoryDetails[selectedDrilldownCategory]) {
+    const det = a.categoryDetails[selectedDrilldownCategory];
+    ddTitle.textContent = `${selectedDrilldownCategory} — ${fmt(det.total)} (${det.count} txns)`;
+    ddBtn.style.display = 'inline-block';
+    ddBtn.onclick = () => filterByCategory(selectedDrilldownCategory);
+
+    const mList = Object.values(det.merchants).sort((x, y) => y.amount - x.amount);
+    const maxM = mList[0]?.amount || 1;
+    const bankChips = Object.entries(det.banks)
+      .sort((x, y) => y[1] - x[1])
+      .map(([b, amt]) => `<span class="kpi-badge badge-muted" style="margin-right:5px;">${escapeHtml(b)}: ${fmt(amt)}</span>`)
+      .join('');
+
+    ddBody.innerHTML = `
+      <div style="margin-bottom:12px;">${bankChips}</div>
+      <div class="bar-list">
+        ${mList.slice(0, 8).map(m => `
+          <div class="bar-item" onclick="filterByMerchant('${escapeJs(m.merchant)}')">
+            <div class="bar-row">
+              <span class="bar-label">${escapeHtml(m.merchant)} <span style="color:var(--muted);font-weight:400;">(${m.count}x)</span></span>
+              <span class="bar-val">${fmt(m.amount)}</span>
+            </div>
+            <div class="bar-track">
+              <div class="bar-fill" style="width:${(m.amount / maxM) * 100}%;"></div>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  } else {
+    ddTitle.textContent = 'Category Drilldown';
+    ddBtn.style.display = 'none';
+    ddBody.innerHTML = 'Import transactions to inspect merchants inside each category.';
+  }
+
+  // 3. Daily Spend Timeline
+  const days = a.byDay || [];
+  const maxDay = Math.max(...days.map(d => d.amount), 1);
+  document.getElementById('dailyChart').innerHTML = days.map(d => {
+    const pct = Math.max((d.amount / maxDay) * 100, 4);
+    const shortAmt = d.amount >= 1000 ? `${(d.amount / 1000).toFixed(1)}k` : Math.round(d.amount);
+    return `
+      <div class="day-col" title="${d.date}: ${fmt(d.amount)}" onclick="filterByDay('${d.date}')">
+        <span class="day-amt">${shortAmt}</span>
+        <div class="day-bar" style="height:${pct * 0.72}%;"></div>
+        <span class="day-lbl">${d.date.slice(5)}</span>
+      </div>
+    `;
+  }).join('') || '<p style="color:var(--muted);font-size:13px;">No daily data yet.</p>';
+
+  // 4. Where Each Bank / Card Is Used Most
+  document.getElementById('bankUsageGrid').innerHTML = (a.bankTopCategories || []).map(b => `
+    <div class="bank-usage-card">
+      <div class="bank-usage-head">
+        <span>${escapeHtml(b.bank)}</span>
+        <span style="color:var(--accent);">${fmt(b.total)}</span>
+      </div>
+      ${b.topCats.map(c => `
+        <div class="bank-cat-line">
+          <span>${escapeHtml(c.category)}</span>
+          <span>${fmt(c.amount)} (${Math.round(c.pct)}%)</span>
+        </div>
+      `).join('')}
+    </div>
+  `).join('') || '<p style="color:var(--muted);font-size:13px;">No bank breakdown yet.</p>';
+
+  // 5. All Merchants Leaderboard
+  const mCatSel = document.getElementById('merchantCatFilter');
+  const prevMCat = mCatSel.value;
+  mCatSel.innerHTML = '<option value="ALL">All Categories</option>' +
+    cats.map(c => `<option value="${escapeHtml(c.category)}">${escapeHtml(c.category)}</option>`).join('');
+  if (cats.some(c => c.category === prevMCat)) mCatSel.value = prevMCat;
+
+  renderMerchantsLeaderboard();
+}
+
+function selectDrilldown(cat) {
+  selectedDrilldownCategory = cat;
+  if (lastAnalytics) renderBreakdown(lastAnalytics);
+}
+
+function renderMerchantsLeaderboard() {
+  if (!lastAnalytics) return;
+  const fmt = SpendEngine.fmtINR;
+  const q = (document.getElementById('merchantSearch')?.value || '').trim().toLowerCase();
+  const catF = document.getElementById('merchantCatFilter')?.value || 'ALL';
+  const sortBy = document.getElementById('merchantSort')?.value || 'amount';
+
+  const list = [...(lastAnalytics.allMerchants || [])]
+    .filter(m => {
+      if (catF !== 'ALL' && m.category !== catF) return false;
+      if (q && !`${m.merchant} ${m.category} ${m.banks.join(' ')}`.toLowerCase().includes(q)) return false;
+      return true;
+    })
+    .sort((a, b) => (b[sortBy] || 0) - (a[sortBy] || 0));
+
+  document.getElementById('allMerchantsBody').innerHTML = list.map(m => `
+    <tr style="cursor:pointer;" onclick="filterByMerchant('${escapeJs(m.merchant)}')">
+      <td><strong>${escapeHtml(m.merchant)}</strong></td>
+      <td><span class="kpi-badge badge-blue">${escapeHtml(m.category)}</span></td>
+      <td style="font-size:12px;color:var(--muted);">${escapeHtml(m.banks.join(', '))}</td>
+      <td>${m.count}</td>
+      <td class="amt">${fmt(m.avg)}</td>
+      <td class="amt">${fmt(m.amount)}</td>
+      <td class="amt" style="color:var(--muted);">${m.pct.toFixed(1)}%</td>
+    </tr>
+  `).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:20px;">No merchants match.</td></tr>';
+}
+
+// =========================================================================
+// Transactions Table Rendering
+// =========================================================================
+function renderTransactions(scoped) {
+  // Update dynamic filter dropdowns
+  const catSel = document.getElementById('categoryFilter');
+  const bankSel = document.getElementById('bankFilter');
+  const prevCat = catSel.value;
+  const prevBank = bankSel.value;
+
+  const cats = [...new Set(scoped.map(t => t.category))].sort();
+  const banks = [...new Set(scoped.map(t => t.bank))].sort();
+  catSel.innerHTML = '<option value="ALL">All Categories</option>' + cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+  bankSel.innerHTML = '<option value="ALL">All Banks / Wallets</option>' + banks.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
+  if (cats.includes(prevCat)) catSel.value = prevCat;
+  if (banks.includes(prevBank)) bankSel.value = prevBank;
+
+  const q = document.getElementById('searchInput').value.trim().toLowerCase();
+  const kindF = document.getElementById('kindFilter').value;
+  const catF = catSel.value;
+  const bankF = bankSel.value;
+  const sourceF = document.getElementById('sourceFilter').value;
+  const amtF = document.getElementById('amountFilter').value;
+  const sortF = document.getElementById('txSort').value;
+
+  const filtered = scoped.filter(t => {
+    if (kindF === 'SPEND' && !t.countsAsSpend) return false;
+    if (kindF === 'EXCLUDED' && t.countsAsSpend) return false;
+    if (kindF === 'DUPS' && !(t.duplicateOf || t.flags.length > 0)) return false;
+    if (!['ALL', 'SPEND', 'EXCLUDED', 'DUPS'].includes(kindF) && t.kind !== kindF) return false;
+    if (catF !== 'ALL' && t.category !== catF) return false;
+    if (bankF !== 'ALL' && t.bank !== bankF) return false;
+    if (sourceF !== 'ALL' && !t.sources.includes(sourceF)) return false;
+    if (amtF === 'UNDER_500' && t.amount >= 500) return false;
+    if (amtF === '500_2000' && (t.amount < 500 || t.amount > 2000)) return false;
+    if (amtF === '2000_10000' && (t.amount < 2000 || t.amount > 10000)) return false;
+    if (amtF === 'OVER_10000' && t.amount <= 10000) return false;
+    if (q) {
+      const hay = `${t.date} ${t.place} ${t.account} ${t.category} ${t.note} ${t.kindReason}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }).sort((a, b) => {
+    if (sortF === 'DATE_ASC') return a.timestamp.localeCompare(b.timestamp);
+    if (sortF === 'AMT_DESC') return b.amount - a.amount;
+    if (sortF === 'AMT_ASC') return a.amount - b.amount;
+    return b.timestamp.localeCompare(a.timestamp);
+  });
+
+  const tbody = document.getElementById('txTableBody');
+  tbody.innerHTML = filtered.map(t => {
+    const statusBadge = getStatusBadge(t);
+    const flagsHtml = t.flags.map(f => `<span class="kpi-badge badge-amber" style="margin-left:4px;">${escapeHtml(f)}</span>`).join('');
+    const srcBadge = t.sources.includes('gmail')
+      ? `<span class="kpi-badge badge-purple" style="margin-left:4px;">Gmail</span>`
+      : '';
+    return `
+      <tr class="${t.countsAsSpend ? '' : 'excluded-row'}">
+        <td style="white-space:nowrap;">
+          <div>${t.date}</div>
+          <div style="font-size:11px;color:var(--muted);">${escapeHtml(t.timeDisplay)}</div>
+        </td>
+        <td>
+          <div><strong>${escapeHtml(t.place)}</strong>${srcBadge}${flagsHtml}</div>
+          <div style="font-size:11.5px;color:var(--muted);">${escapeHtml(t.kindReason || t.note || '')}</div>
+        </td>
+        <td>${escapeHtml(t.account)}</td>
+        <td><span class="kpi-badge badge-blue">${escapeHtml(t.category)}</span></td>
+        <td>${statusBadge}</td>
+        <td class="amt ${t.drcr === 'CR' ? 'amt-cr' : ''}">
+          ${t.drcr === 'CR' ? '+' : ''}${SpendEngine.fmtINR(t.amount)}
+        </td>
+        <td>
+          <button class="btn btn-sm" onclick="openEditModal('${t.id}')">Edit</button>
+        </td>
+      </tr>
+    `;
+  }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">No matching transactions.</td></tr>';
+}
+
+function getStatusBadge(t) {
+  if (t.duplicateOf) return '<span class="kpi-badge badge-amber">Duplicate</span>';
+  switch (t.kind) {
+    case 'expense': return '<span class="kpi-badge badge-green">Spend</span>';
+    case 'wallet_spend': return t.countsAsSpend
+      ? '<span class="kpi-badge badge-green">Wallet Spend</span>'
+      : '<span class="kpi-badge badge-muted">Wallet Drawdown</span>';
+    case 'wallet_topup': return t.countsAsSpend
+      ? '<span class="kpi-badge badge-green">Voucher Spend</span>'
+      : '<span class="kpi-badge badge-purple">Wallet Top-up</span>';
+    case 'wallet_credit_mirror': return '<span class="kpi-badge badge-muted">Wallet Mirror</span>';
+    case 'cc_bill': return '<span class="kpi-badge badge-amber">CC Bill (Excl)</span>';
+    case 'transfer': return '<span class="kpi-badge badge-muted">Transfer (Excl)</span>';
+    case 'refund': return '<span class="kpi-badge badge-green">Refund</span>';
+    case 'reimbursement': return '<span class="kpi-badge badge-green">Splitwise Back (-Spend)</span>';
+    case 'income': return '<span class="kpi-badge badge-green">Income</span>';
+    case 'verification': return '<span class="kpi-badge badge-muted">Check (Excl)</span>';
+    default: return `<span class="kpi-badge badge-muted">${escapeHtml(t.kind)}</span>`;
+  }
+}
+
+// =========================================================================
+// Wallets & Gift Cards Tab
+// =========================================================================
+function renderWallets(a) {
+  const fmt = SpendEngine.fmtINR;
+  document.getElementById('walletGrid').innerHTML = a.walletLedger.map(w => {
+    const cats = Object.entries(w.catBreakdown)
+      .sort((x, y) => y[1] - x[1])
+      .map(([c, amt]) => `<span class="kpi-badge badge-muted" style="margin-right:4px;">${escapeHtml(c)}: ${fmt(amt)}</span>`)
+      .join('') || '<span style="font-size:12px;color:var(--muted);">No wallet debits recorded yet</span>';
+
+    return `
+      <div class="card wallet-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>${escapeHtml(w.name)}</strong>
+          <select class="input" style="font-size:12px;padding:4px 8px;" onchange="setWalletMode('${w.id}', this.value)">
+            <option value="on_spend" ${w.mode === 'on_spend' ? 'selected' : ''}>Count on actual spend</option>
+            <option value="on_purchase" ${w.mode === 'on_purchase' ? 'selected' : ''}>Count on voucher purchase</option>
+          </select>
+        </div>
+        <div class="wallet-stats">
+          <div>
+            <div class="wallet-stat-lbl">Loaded (${w.topupCount})</div>
+            <div class="wallet-stat-val" style="color:var(--purple);">${fmt(w.loaded)}</div>
+          </div>
+          <div>
+            <div class="wallet-stat-lbl">Spent (${w.spendCount})</div>
+            <div class="wallet-stat-val" style="color:var(--accent);">${fmt(w.spent)}</div>
+          </div>
+          <div>
+            <div class="wallet-stat-lbl">Est. Balance</div>
+            <div class="wallet-stat-val" style="color:${w.remaining >= 0 ? 'var(--green)' : 'var(--amber)'};">${fmt(w.remaining)}</div>
+          </div>
+        </div>
+        <div>
+          <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px;">Actual spend categories:</div>
+          <div>${cats}</div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  // Render Family & Splitwise Ledger
+  const totalSent = (a.familyLedger || []).reduce((s, f) => s + f.sent, 0);
+  const totalRecv = (a.familyLedger || []).reduce((s, f) => s + f.received, 0);
+  const netFam = totalSent - totalRecv;
+  document.getElementById('familyNetBadge').textContent =
+    netFam >= 0 ? `Net Out: ${fmt(netFam)}` : `Net Reimbursed: ${fmt(Math.abs(netFam))}`;
+
+  document.getElementById('familyGrid').innerHTML = (a.familyLedger || []).map(f => `
+    <div class="card wallet-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong>${escapeHtml(f.person)}</strong>
+        <button class="btn btn-sm" onclick="filterByCategory('FAMILY & SPLITWISE')">View Txns</button>
+      </div>
+      <div class="wallet-stats">
+        <div>
+          <div class="wallet-stat-lbl">You Sent (${f.sentCount})</div>
+          <div class="wallet-stat-val" style="color:var(--accent);">${fmt(f.sent)}</div>
+        </div>
+        <div>
+          <div class="wallet-stat-lbl">Received (${f.recvCount})</div>
+          <div class="wallet-stat-val" style="color:var(--green);">${fmt(f.received)}</div>
+        </div>
+        <div>
+          <div class="wallet-stat-lbl">Net</div>
+          <div class="wallet-stat-val" style="color:${f.net > 0 ? 'var(--amber)' : 'var(--green)'};">${f.net >= 0 ? '+' : '-'}${fmt(Math.abs(f.net))}</div>
+        </div>
+      </div>
+    </div>
+  `).join('') || '<div class="card" style="color:var(--muted);font-size:13px;">No Family / Splitwise transactions in this period yet.</div>';
+}
+
+function setWalletMode(walletId, mode) {
+  const w = state.wallets.find(x => x.id === walletId);
+  if (w) {
+    w.mode = mode;
+    saveState();
+    reclassifyAndRender();
+    showToast(`Updated ${w.name} tracking mode.`);
+  }
+}
+
+// =========================================================================
+// Rules & Merchant Memory Tab
+// =========================================================================
+function renderRulesAndMemory() {
+  document.getElementById('rulesTableBody').innerHTML = state.rules.map(r => `
+    <tr>
+      <td><strong>${escapeHtml(r.name)}</strong></td>
+      <td><code>${escapeHtml(r.pattern)}</code></td>
+      <td><span class="kpi-badge badge-blue">${escapeHtml(r.category)}</span> <span style="font-size:11px;color:var(--muted);">(${escapeHtml(r.actionKind)})</span></td>
+      <td><button class="btn btn-sm btn-danger" onclick="deleteRule('${r.id}')">×</button></td>
+    </tr>
+  `).join('');
+
+  const memEntries = Object.entries(state.merchantMemory);
+  document.getElementById('memoryTableBody').innerHTML = memEntries.length
+    ? memEntries.map(([k, v]) => `
+        <tr>
+          <td><strong>${escapeHtml(k)}</strong></td>
+          <td><span class="kpi-badge badge-green">${escapeHtml(v.category)}</span> <span style="font-size:11px;color:var(--muted);">(${escapeHtml(v.kind)})</span></td>
+          <td><button class="btn btn-sm btn-danger" onclick="deleteMemory('${escapeJs(k)}')">×</button></td>
+        </tr>
+      `).join('')
+    : '<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:18px;">No merchant overrides yet. Edit any transaction and check "Remember for this merchant".</td></tr>';
+}
+
+function deleteRule(id) {
+  state.rules = state.rules.filter(r => r.id !== id);
+  saveState();
+  reclassifyAndRender();
+  showToast('Rule removed and transactions re-evaluated.');
+}
+
+function deleteMemory(key) {
+  delete state.merchantMemory[key];
+  saveState();
+  reclassifyAndRender();
+  showToast(`Removed merchant memory for ${key}.`);
+}
+
+// =========================================================================
+// Edit Transaction Modal
+// =========================================================================
+function openEditModal(txId) {
+  const tx = state.transactions.find(t => t.id === txId);
+  if (!tx) return;
+  editingTxId = txId;
+
+  document.getElementById('editModalTitle').textContent = tx.place;
+  document.getElementById('editModalSub').textContent = `${tx.date} • ${tx.account} • ${SpendEngine.fmtINR(tx.amount)} (${tx.drcr})`;
+
+  const catSel = document.getElementById('editCategory');
+  const allCats = [...new Set([...SpendEngine.DEFAULT_CATEGORIES, tx.category, 'CC BILL PAYMENT', 'TRANSFER', 'WALLET TOP-UP', 'REFUND', 'SALARY'])];
+  catSel.innerHTML = allCats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+  catSel.value = tx.category;
+
+  const walletSel = document.getElementById('editWalletId');
+  walletSel.innerHTML = state.wallets.map(w => `<option value="${w.id}">${escapeHtml(w.name)}</option>`).join('');
+  if (tx.walletId) walletSel.value = tx.walletId;
+
+  document.getElementById('editKind').value = tx.kind;
+  document.getElementById('editNote').value = tx.note || '';
+  document.getElementById('editRemember').checked = true;
+  toggleWalletRow();
+
+  document.getElementById('editModal').classList.add('open');
+}
+
+function toggleWalletRow() {
+  const k = document.getElementById('editKind').value;
+  document.getElementById('editWalletRow').style.display = (k === 'wallet_topup' || k === 'wallet_spend') ? 'block' : 'none';
+}
+
+function saveEditModal() {
+  const raw = state.rawTransactions.find(t => t.id === editingTxId);
+  if (!raw) return;
+
+  const kind = document.getElementById('editKind').value;
+  const category = document.getElementById('editCategory').value;
+  const note = document.getElementById('editNote').value.trim();
+  const remember = document.getElementById('editRemember').checked;
+  const walletId = (kind === 'wallet_topup' || kind === 'wallet_spend') ? document.getElementById('editWalletId').value : null;
+
+  raw.kind = kind;
+  raw.category = category;
+  raw.note = note;
+  raw.walletId = walletId;
+  raw.manualOverride = true;
+  raw.kindReason = 'Manually updated';
+
+  if (remember && raw.merchantKey) {
+    state.merchantMemory[raw.merchantKey] = { kind, category, walletId };
+  }
+
+  document.getElementById('editModal').classList.remove('open');
+  saveState();
+  reclassifyAndRender();
+  showToast(remember ? `Saved & remembered rule for ${raw.merchantKey}` : 'Transaction updated');
+}
+
+// =========================================================================
+// File Import & Email Parsing
+// =========================================================================
+function handleFiles(files) {
+  let importedCount = 0;
+  let skippedDups = 0;
+  let ignoredEmails = 0;
+  const promises = [...files].map(file => new Promise(resolve => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const text = reader.result;
+        if (file.name.toLowerCase().endsWith('.csv')) {
+          const { ownerName, transactions } = SpendEngine.parseAxioCSV(text);
+          if (ownerName && !state.ownerName) state.ownerName = ownerName;
+          const res = mergeRawTransactions(transactions);
+          importedCount += res.added;
+          skippedDups += res.skipped;
+        } else if (file.name.toLowerCase().endsWith('.json')) {
+          const data = JSON.parse(text);
+          if (data.rawTransactions) {
+            state.ownerName = data.ownerName || state.ownerName;
+            state.rules = data.rules || state.rules;
+            state.merchantMemory = data.merchantMemory || state.merchantMemory;
+            state.wallets = data.wallets || state.wallets;
+            const res = mergeRawTransactions(data.rawTransactions);
+            importedCount += res.added;
+            skippedDups += res.skipped;
+          } else if (Array.isArray(data)) {
+            const parsed = [];
+            for (const item of data) {
+              if (item.amount) parsed.push(item);
+              else {
+                const p = SpendEngine.parseBankEmail(item);
+                if (p) parsed.push(p);
+                else ignoredEmails++;
+              }
+            }
+            const res = mergeRawTransactions(parsed);
+            importedCount += res.added;
+            skippedDups += res.skipped;
+          }
+        }
+      } catch (err) {
+        showToast(`Import error (${file.name}): ${err.message}`);
+      }
+      resolve();
+    };
+    reader.readAsText(file);
+  }));
+
+  Promise.all(promises).then(() => {
+    saveState();
+    reclassifyAndRender();
+    switchTab('overview');
+    const parts = [`Added ${importedCount} new`];
+    if (skippedDups) parts.push(`${skippedDups} duplicates skipped`);
+    if (ignoredEmails) parts.push(`${ignoredEmails} non-tx emails ignored`);
+    showToast(parts.join(' • '));
+  });
+}
+
+function mergeRawTransactions(incoming) {
+  const existingIds = new Set(state.rawTransactions.map(t => t.id));
+  let added = 0;
+  let skipped = 0;
+  for (const tx of incoming) {
+    if (!existingIds.has(tx.id)) {
+      state.rawTransactions.push(tx);
+      existingIds.add(tx.id);
+      added++;
+    } else {
+      skipped++;
+    }
+  }
+  return { added, skipped };
+}
+
+// =========================================================================
+// Event Wiring
+// =========================================================================
+document.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  document.getElementById('syncGmailBtn').addEventListener('click', () => runLiveGmailSync(false));
+  document.getElementById('saveAndSyncBtn').addEventListener('click', () => {
+    state.syncConfig.url = document.getElementById('syncUrlInput').value.trim();
+    state.syncConfig.token = document.getElementById('syncTokenInput').value.trim();
+    state.syncConfig.days = parseInt(document.getElementById('syncDaysSelect').value, 10) || 14;
+    state.syncConfig.autoSync = document.getElementById('autoSyncOnOpen').checked;
+    saveState();
+    populateSyncConfigUI();
+    runLiveGmailSync(false);
+  });
+  document.getElementById('quickImportBtn').addEventListener('click', () => switchTab('import'));
+  document.getElementById('monthFilter').addEventListener('change', renderAll);
+  document.getElementById('dateFrom').addEventListener('change', renderAll);
+  document.getElementById('dateTo').addEventListener('change', renderAll);
+
+  ['searchInput', 'kindFilter', 'categoryFilter', 'bankFilter', 'sourceFilter', 'amountFilter', 'txSort'].forEach(id => {
+    document.getElementById(id).addEventListener('input', () => renderTransactions(getScopedTransactions()));
+    document.getElementById(id).addEventListener('change', () => renderTransactions(getScopedTransactions()));
+  });
+
+  document.getElementById('resetTxFiltersBtn').addEventListener('click', () => {
+    document.getElementById('searchInput').value = '';
+    document.getElementById('kindFilter').value = 'ALL';
+    document.getElementById('categoryFilter').value = 'ALL';
+    document.getElementById('bankFilter').value = 'ALL';
+    document.getElementById('sourceFilter').value = 'ALL';
+    document.getElementById('amountFilter').value = 'ALL';
+    document.getElementById('txSort').value = 'DATE_DESC';
+    renderTransactions(getScopedTransactions());
+  });
+
+  ['merchantSearch', 'merchantCatFilter', 'merchantSort'].forEach(id => {
+    document.getElementById(id).addEventListener('input', renderMerchantsLeaderboard);
+    document.getElementById(id).addEventListener('change', renderMerchantsLeaderboard);
+  });
+
+  // Edit modal
+  document.getElementById('editKind').addEventListener('change', toggleWalletRow);
+  document.getElementById('editCancelBtn').addEventListener('click', () => document.getElementById('editModal').classList.remove('open'));
+  document.getElementById('editSaveBtn').addEventListener('click', saveEditModal);
+
+  // Add Rule modal
+  const ruleCat = document.getElementById('ruleCategory');
+  ruleCat.innerHTML = [...SpendEngine.DEFAULT_CATEGORIES, 'CC BILL PAYMENT', 'TRANSFER', 'WALLET TOP-UP'].map(c => `<option value="${c}">${c}</option>`).join('');
+  document.getElementById('addRuleBtn').addEventListener('click', () => document.getElementById('ruleModal').classList.add('open'));
+  document.getElementById('ruleCancelBtn').addEventListener('click', () => document.getElementById('ruleModal').classList.remove('open'));
+  document.getElementById('ruleSaveBtn').addEventListener('click', () => {
+    const name = document.getElementById('ruleName').value.trim();
+    const pattern = document.getElementById('rulePattern').value.trim();
+    if (!name || !pattern) return showToast('Enter both a rule name and pattern.');
+    state.rules.unshift({
+      id: 'r_' + Date.now(),
+      name,
+      matchField: document.getElementById('ruleField').value,
+      pattern,
+      isRegex: document.getElementById('ruleIsRegex').checked,
+      actionKind: document.getElementById('ruleKind').value,
+      category: document.getElementById('ruleCategory').value,
+      priority: 95
+    });
+    document.getElementById('ruleModal').classList.remove('open');
+    document.getElementById('ruleName').value = '';
+    document.getElementById('rulePattern').value = '';
+    saveState();
+    reclassifyAndRender();
+    showToast('Rule added and applied!');
+  });
+
+  // Add Wallet
+  document.getElementById('addWalletBtn').addEventListener('click', () => {
+    const name = prompt('Wallet / Gift Card name (e.g. Flipkart Gift Card, Myntra Credit):');
+    if (!name || !name.trim()) return;
+    const id = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    state.wallets.push({ id, name: name.trim(), mode: 'on_spend', defaultCategory: 'SHOPPING' });
+    saveState();
+    reclassifyAndRender();
+    showToast(`Added wallet: ${name.trim()}`);
+  });
+
+  // Add Family / Splitwise Person
+  document.getElementById('addFamilyBtn').addEventListener('click', () => {
+    const person = prompt('Person name (e.g. Tom, Selvee, Nirnay):');
+    if (!person || !person.trim()) return;
+    const keywords = prompt(`Keywords or UPI IDs to match for ${person.trim()} (separate multiple with |, e.g. THOMAS|98-2@OKAXIS):`, person.trim().toUpperCase());
+    if (!keywords || !keywords.trim()) return;
+    state.rules.unshift({
+      id: 'r_family_' + Date.now(),
+      name: `Family: ${person.trim()}`,
+      matchField: 'place',
+      pattern: keywords.trim(),
+      isRegex: true,
+      actionKind: 'expense',
+      category: 'FAMILY & SPLITWISE',
+      familyMember: person.trim(),
+      priority: 97
+    });
+    saveState();
+    reclassifyAndRender();
+    showToast(`Added ${person.trim()} to Family & Splitwise!`);
+  });
+
+  // Dropzone
+  const dz = document.getElementById('fileDropzone');
+  const fi = document.getElementById('fileInput');
+  dz.addEventListener('click', () => fi.click());
+  fi.addEventListener('change', e => { if (e.target.files.length) handleFiles(e.target.files); fi.value = ''; });
+  dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+  dz.addEventListener('drop', e => {
+    e.preventDefault();
+    dz.classList.remove('dragover');
+    if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
+  });
+
+  // Paste Email Parser
+  document.getElementById('parseEmailBtn').addEventListener('click', () => {
+    const tx = SpendEngine.parseBankEmail({
+      from: document.getElementById('emailFromInput').value,
+      subject: document.getElementById('emailSubjectInput').value,
+      body: document.getElementById('emailBodyInput').value,
+      date: new Date().toISOString()
+    });
+    if (!tx) return showToast('Could not find an INR/Rs. amount in that email text.');
+    mergeRawTransactions([tx]);
+    saveState();
+    reclassifyAndRender();
+    document.getElementById('emailBodyInput').value = '';
+    showToast(`Added ${SpendEngine.fmtINR(tx.amount)} (${tx.place}) from email!`);
+  });
+
+  // Backup / Re-run / Clear
+  document.getElementById('exportBackupBtn').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `spendlens_backup_${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+  });
+
+  document.getElementById('reclassifyAllBtn').addEventListener('click', () => {
+    reclassifyAndRender();
+    showToast('Re-ran all rules & deduplication.');
+  });
+
+  document.getElementById('clearDataBtn').addEventListener('click', () => {
+    if (!confirm('Clear all imported transactions? (Your custom rules & merchant memory will be kept.)')) return;
+    state.rawTransactions = [];
+    saveState();
+    reclassifyAndRender();
+    showToast('Transactions cleared.');
+  });
+
+  loadState();
+});
+
+function escapeHtml(str) {
+  return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
+function escapeJs(str) {
+  return String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}

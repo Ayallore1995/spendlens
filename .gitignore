@@ -1,0 +1,12 @@
+# Never commit personal financial data or credentials
+.env
+*.csv
+gmail_spends*.json
+*backup*.json
+
+# Build artifacts
+node_modules/
+www/
+android/
+.DS_Store
+Thumbs.db

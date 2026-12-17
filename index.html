@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f1117" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" href="icon-192.png" />
+  <title>SpendLens — Personal Spend & Wallet Tracker</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">₹</div>
+        <div>
+          <h1>SpendLens</h1>
+          <span>100% Local • Axio CSV + Gmail Sub-₹500 + Wallet Ledger</span>
+        </div>
+      </div>
+      <div class="topbar-controls">
+        <select id="monthFilter" title="Filter by Period">
+          <option value="ALL">All Time</option>
+        </select>
+        <div id="customDateWrap" style="display:none;align-items:center;gap:6px;">
+          <input type="date" class="input" id="dateFrom" title="From Date" />
+          <span style="font-size:12px;color:var(--muted);">to</span>
+          <input type="date" class="input" id="dateTo" title="To Date" />
+        </div>
+        <button class="btn" id="syncGmailBtn" title="Pull latest bank & Swiggy emails directly">🔄 Sync Gmail</button>
+        <button class="btn btn-primary" id="quickImportBtn">+ Import Axio / Gmail</button>
+      </div>
+    </header>
+
+    <nav class="tabs" id="mainTabs">
+      <button class="tab-btn active" data-tab="overview">Overview & Insights</button>
+      <button class="tab-btn" data-tab="breakdown">Where It Goes (Breakdown)</button>
+      <button class="tab-btn" data-tab="transactions">Transactions <span id="txCountBadge"></span></button>
+      <button class="tab-btn" data-tab="wallets">Wallets & Family</button>
+      <button class="tab-btn" data-tab="rules">Rules & Memory</button>
+      <button class="tab-btn" data-tab="import">Import & Gmail Sync</button>
+    </nav>
+
+    <!-- OVERVIEW TAB -->
+    <section class="tab-panel active" id="tab-overview">
+      <div id="overviewEmpty" class="card empty-state" style="display:none;">
+        <h3>No transactions loaded yet</h3>
+        <p style="margin-bottom:14px;">Drop your Axio CSV export or Gmail Sync JSON in the Import tab to get started.</p>
+        <button class="btn btn-primary" onclick="switchTab('import')">Go to Import</button>
+      </div>
+
+      <div id="overviewContent">
+        <div class="kpi-grid" id="kpiGrid"></div>
+
+        <div class="highlight-grid" id="highlightGrid"></div>
+
+        <div class="card" style="margin-bottom:16px;">
+          <div class="section-title">
+            <span>Actionable Recommendations & Axio Fixes</span>
+            <span class="kpi-badge badge-blue" id="recCountBadge">0 insights</span>
+          </div>
+          <div class="rec-list" id="recList"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="section-title">
+              <span>Spend by Category</span>
+              <span style="font-size:12px;color:var(--muted);">Click a bar to filter</span>
+            </div>
+            <div class="bar-list" id="categoryBars"></div>
+          </div>
+
+          <div class="card">
+            <div class="section-title"><span>Spend by Bank / Card / Wallet</span></div>
+            <div class="bar-list" id="bankBars"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title"><span>Top Merchants</span></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Merchant</th>
+                  <th>Category</th>
+                  <th>Txns</th>
+                  <th style="text-align:right;">Total Spend</th>
+                </tr>
+              </thead>
+              <tbody id="topMerchantsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BREAKDOWN & MERCHANTS TAB -->
+    <section class="tab-panel" id="tab-breakdown">
+      <div class="grid-2">
+        <div class="card">
+          <div class="section-title">
+            <span>Spend Share by Category</span>
+            <span style="font-size:12px;color:var(--muted);">Click any category to inspect merchants</span>
+          </div>
+          <div class="donut-wrap">
+            <div class="donut-svg-box" id="donutChartBox"></div>
+            <div class="donut-legend" id="donutLegend"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">
+            <span id="drilldownTitle">Category Drilldown</span>
+            <button class="btn btn-sm" id="drilldownViewTxBtn" style="display:none;">View Txns →</button>
+          </div>
+          <div id="drilldownBody" style="font-size:13px;color:var(--muted);">
+            Click a category on the left to see exactly which merchants & cards make up that spend.
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <div class="section-title">
+          <span>Daily Spend Timeline</span>
+          <span style="font-size:12px;color:var(--muted);">Click a day bar to view that day's spends</span>
+        </div>
+        <div class="daily-chart" id="dailyChart"></div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <div class="section-title">
+          <span>Where Each Bank / Card / Wallet Is Used Most</span>
+        </div>
+        <div class="bank-usage-grid" id="bankUsageGrid"></div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">
+          <span>All Merchants Leaderboard</span>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+            <input type="text" class="input" id="merchantSearch" placeholder="Filter merchant..." style="width:160px;" />
+            <select id="merchantCatFilter">
+              <option value="ALL">All Categories</option>
+            </select>
+            <select id="merchantSort">
+              <option value="amount">Sort: Highest Spend</option>
+              <option value="count">Sort: Most Frequent</option>
+              <option value="avg">Sort: Highest Avg Ticket</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Merchant</th>
+                <th>Category</th>
+                <th>Paid Via</th>
+                <th>Visits</th>
+                <th style="text-align:right;">Avg Ticket</th>
+                <th style="text-align:right;">Total Spend</th>
+                <th style="text-align:right;">Share</th>
+              </tr>
+            </thead>
+            <tbody id="allMerchantsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TRANSACTIONS TAB -->
+    <section class="tab-panel" id="tab-transactions">
+      <div class="filter-bar">
+        <input type="text" class="input" id="searchInput" placeholder="Search merchant, account, note..." style="min-width:220px;flex:1;" />
+        <select id="kindFilter">
+          <option value="ALL">All Types</option>
+          <option value="SPEND">Real Spends Only</option>
+          <option value="EXCLUDED">Excluded (CC Bills, Transfers, Top-ups)</option>
+          <option value="wallet_topup">Wallet Top-ups (GyFTR etc.)</option>
+          <option value="wallet_spend">Wallet Spends</option>
+          <option value="reimbursement">Splitwise / Family Reimbursements</option>
+          <option value="cc_bill">CC Bill Payments</option>
+          <option value="transfer">Transfers</option>
+          <option value="income">Income / Salary</option>
+          <option value="DUPS">Flagged / Duplicates</option>
+        </select>
+        <select id="categoryFilter">
+          <option value="ALL">All Categories</option>
+        </select>
+        <select id="bankFilter">
+          <option value="ALL">All Banks / Wallets</option>
+        </select>
+        <select id="sourceFilter">
+          <option value="ALL">All Sources</option>
+          <option value="axio">Axio Only</option>
+          <option value="gmail">Gmail Only</option>
+        </select>
+        <select id="amountFilter">
+          <option value="ALL">Any Amount</option>
+          <option value="UNDER_500">Under ₹500</option>
+          <option value="500_2000">₹500 – ₹2,000</option>
+          <option value="2000_10000">₹2,000 – ₹10,000</option>
+          <option value="OVER_10000">Above ₹10,000</option>
+        </select>
+        <select id="txSort">
+          <option value="DATE_DESC">Sort: Newest</option>
+          <option value="DATE_ASC">Sort: Oldest</option>
+          <option value="AMT_DESC">Sort: Highest ₹</option>
+          <option value="AMT_ASC">Sort: Lowest ₹</option>
+        </select>
+        <button class="btn btn-sm" id="resetTxFiltersBtn">Reset</button>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Merchant / Place</th>
+              <th>Account</th>
+              <th>Category</th>
+              <th>Status / Type</th>
+              <th style="text-align:right;">Amount</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="txTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- WALLETS & GIFT CARDS TAB -->
+    <section class="tab-panel" id="tab-wallets">
+      <div class="card" style="margin-bottom:16px;">
+        <div class="section-title">
+          <span>Wallet & Gift Card Ledger</span>
+          <button class="btn btn-sm btn-primary" id="addWalletBtn">+ Add Wallet</button>
+        </div>
+        <p style="font-size:13px;color:var(--muted);">
+          Prevents double-counting when you buy gift cards (GyFTR, SmartBuy, iShop, Park+) on a credit card and spend later from Swiggy Money, Amazon Pay, etc.
+          Choose <strong>Count on actual spend</strong> to track true categories (e.g. Instamart Groceries vs Food vs Bills), or <strong>Count on voucher purchase</strong> to book the whole gift card immediately.
+        </p>
+      </div>
+      <div class="wallet-grid" id="walletGrid"></div>
+
+      <div class="card" style="margin-top:20px;margin-bottom:14px;">
+        <div class="section-title">
+          <span>Family & Splitwise Ledger</span>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span class="kpi-badge badge-green" id="familyNetBadge"></span>
+            <button class="btn btn-sm btn-primary" id="addFamilyBtn">+ Add Person</button>
+          </div>
+        </div>
+        <p style="font-size:13px;color:var(--muted);">
+          Add family or Splitwise housemates here. Money you send counts under <strong>FAMILY & SPLITWISE</strong>; money they send back acts as a <strong>Reimbursement</strong> that offsets your Net Personal Spend.
+        </p>
+      </div>
+      <div class="wallet-grid" id="familyGrid"></div>
+    </section>
+
+    <!-- RULES & MEMORY TAB -->
+    <section class="tab-panel" id="tab-rules">
+      <div class="grid-2">
+        <div class="card">
+          <div class="section-title">
+            <span>Custom Classification Rules</span>
+            <button class="btn btn-sm btn-primary" id="addRuleBtn">+ Add Rule</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Rule</th>
+                  <th>Pattern</th>
+                  <th>Action</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="rulesTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">
+            <span>Merchant Memory (Learned Overrides)</span>
+            <span style="font-size:12px;color:var(--muted);">Auto-applied to future imports</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Merchant</th>
+                  <th>Category / Type</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="memoryTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- IMPORT & GMAIL SYNC TAB -->
+    <section class="tab-panel" id="tab-import">
+      <div class="grid-2">
+        <div class="card">
+          <div class="section-title"><span>1. Import Axio CSV or Gmail Sync JSON</span></div>
+          <div class="dropzone" id="fileDropzone">
+            <strong>Drop Axio `.csv` or Gmail Sync `.json` file here</strong>
+            <p>Or click to browse • Duplicates across imports are automatically merged</p>
+            <input type="file" id="fileInput" accept=".csv,.json" multiple style="display:none;" />
+          </div>
+          <div style="margin-top:14px;display:flex;flex-wrap:wrap;gap:8px;">
+            <button class="btn" id="exportBackupBtn">Export Full Backup (.json)</button>
+            <button class="btn" id="reclassifyAllBtn">Re-run All Rules</button>
+            <button class="btn btn-danger" id="clearDataBtn">Clear All Transactions</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title"><span>2. Paste Any Bank Email (Sub-₹500 Quick Test)</span></div>
+          <p style="font-size:12.5px;color:var(--muted);margin-bottom:10px;">
+            Paste a bank alert email from HDFC, ICICI, SBI, Axis, DCB, BoB, AU, HSBC, or Amazon Pay to parse & add it immediately.
+          </p>
+          <div class="form-row">
+            <label>Sender / Bank (optional)</label>
+            <input type="text" class="input" id="emailFromInput" placeholder="e.g. alerts@hdfcbank.net or Amazon Pay" />
+          </div>
+          <div class="form-row">
+            <label>Subject (optional)</label>
+            <input type="text" class="input" id="emailSubjectInput" placeholder="e.g. Rs. 240 debited from A/c XX2232" />
+          </div>
+          <div class="form-row">
+            <label>Email Body</label>
+            <textarea class="input" id="emailBodyInput" rows="4" placeholder="Paste the alert text here..."></textarea>
+          </div>
+          <button class="btn btn-primary" id="parseEmailBtn">Parse & Add Email Transaction</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">
+          <span>3. Live 1-Click Gmail Sync (No Manual Downloads)</span>
+          <span class="kpi-badge badge-green" id="syncStatusBadge">Not configured</span>
+        </div>
+        <p style="font-size:13px;color:var(--muted);margin-bottom:12px;">
+          Deploy your Apps Script as a Web App once (<em>Deploy → New deployment → Web app → Execute as: Me → Who has access: Anyone</em>), set a private <code>SYNC_TOKEN</code> in <code>Code.gs</code>, and paste both below. Stored only in your local browser.
+        </p>
+        <div class="grid-2" style="margin-bottom:8px;">
+          <div class="form-row">
+            <label>Apps Script Web App URL</label>
+            <input type="url" class="input" id="syncUrlInput" placeholder="https://script.google.com/macros/s/.../exec" style="width:100%;" />
+          </div>
+          <div class="form-row">
+            <label>Your Secret SYNC_TOKEN</label>
+            <input type="password" class="input" id="syncTokenInput" placeholder="Same token you set in Code.gs" style="width:100%;" />
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+          <select id="syncDaysSelect" title="Lookback window">
+            <option value="7">Last 7 days (fastest)</option>
+            <option value="14" selected>Last 14 days</option>
+            <option value="35">Last 35 days</option>
+          </select>
+          <label class="checkbox-row" style="margin:0;">
+            <input type="checkbox" id="autoSyncOnOpen" />
+            <span>Auto-sync when I open SpendLens</span>
+          </label>
+          <button class="btn btn-primary" id="saveAndSyncBtn">Save & Sync Now</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- EDIT TRANSACTION MODAL -->
+  <div class="modal-backdrop" id="editModal">
+    <div class="modal">
+      <h3 id="editModalTitle">Edit Transaction</h3>
+      <p id="editModalSub" style="font-size:12.5px;color:var(--muted);margin-bottom:14px;"></p>
+
+      <div class="form-row">
+        <label>Transaction Type</label>
+        <select id="editKind">
+          <option value="expense">Real Spend (Counts in total)</option>
+          <option value="reimbursement">Splitwise / Family Reimbursement (Offsets Spend)</option>
+          <option value="wallet_topup">Wallet / Gift Card Top-up (GyFTR, SmartBuy, etc.)</option>
+          <option value="wallet_spend">Wallet Spend (Swiggy Money, Amazon Pay, etc.)</option>
+          <option value="cc_bill">Credit Card Bill Payment (Excluded)</option>
+          <option value="transfer">Transfer / Self-Transfer (Excluded)</option>
+          <option value="refund">Refund (Excluded)</option>
+          <option value="income">Salary / Income</option>
+          <option value="verification">₹0–₹2 Verification Check (Excluded)</option>
+        </select>
+      </div>
+
+      <div class="form-row" id="editWalletRow" style="display:none;">
+        <label>Target Wallet</label>
+        <select id="editWalletId"></select>
+      </div>
+
+      <div class="form-row">
+        <label>Category</label>
+        <select id="editCategory"></select>
+      </div>
+
+      <div class="form-row">
+        <label>Note</label>
+        <input type="text" class="input" id="editNote" placeholder="Optional note..." />
+      </div>
+
+      <label class="checkbox-row">
+        <input type="checkbox" id="editRemember" checked />
+        <span><strong>Remember for this merchant</strong> (auto-apply to all matching & future transactions)</span>
+      </label>
+
+      <div class="modal-actions">
+        <button class="btn" id="editCancelBtn">Cancel</button>
+        <button class="btn btn-primary" id="editSaveBtn">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADD RULE MODAL -->
+  <div class="modal-backdrop" id="ruleModal">
+    <div class="modal">
+      <h3>Add Classification Rule</h3>
+      <div class="form-row">
+        <label>Rule Name</label>
+        <input type="text" class="input" id="ruleName" placeholder="e.g. Amazon Pay GyFTR" />
+      </div>
+      <div class="form-row">
+        <label>Match Field</label>
+        <select id="ruleField">
+          <option value="place">Merchant / Place</option>
+          <option value="account">Account / Card</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label>Contains Text (or Regex)</label>
+        <input type="text" class="input" id="rulePattern" placeholder="e.g. NANDINI or ^PZ" />
+      </div>
+      <label class="checkbox-row">
+        <input type="checkbox" id="ruleIsRegex" />
+        <span>Treat pattern as Regular Expression</span>
+      </label>
+      <div class="form-row">
+        <label>Action Type</label>
+        <select id="ruleKind">
+          <option value="expense">Real Spend</option>
+          <option value="wallet_topup">Wallet / Gift Card Top-up</option>
+          <option value="cc_bill">CC Bill Payment (Exclude)</option>
+          <option value="transfer">Transfer (Exclude)</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label>Category</label>
+        <select id="ruleCategory"></select>
+      </div>
+      <div class="modal-actions">
+        <button class="btn" id="ruleCancelBtn">Cancel</button>
+        <button class="btn btn-primary" id="ruleSaveBtn">Add Rule</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="engine.js"></script>
+  <script src="app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  </script>
+</body>
+</html>

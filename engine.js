@@ -1,0 +1,1191 @@
+/* ==========================================================================
+   SpendLens — Local Personal Spend Engine
+   Handles:
+     - Axio CSV report parsing (exact Axio export format)
+     - Indian bank email alert parsing (HDFC, ICICI, SBI, Axis, DCB, BoB, AU, HSBC + Amazon Pay / Swiggy Money)
+     - Credit card bill payment pair detection (PayZapp / CRED / Bank CC Bill)
+     - Self-transfer & refund exclusion
+     - Wallet & Gift Card Ledger (GyFTR, SmartBuy, iShop, Swiggy Money, Amazon Pay)
+     - Custom rules & merchant memory
+     - Duplicate detection (Axio + Gmail merges & same-minute duplicate flags)
+     - Actionable recommendations
+   ========================================================================== */
+
+const SpendEngine = (() => {
+  const DEFAULT_CATEGORIES = [
+    'GROCERIES',
+    'ONLINE FOOD',
+    'RESTAURANTS & DINING',
+    'FAMILY & SPLITWISE',
+    'SHOPPING',
+    'CAB / AUTO / COMMUTE',
+    'PLANE / BUS / TRAIN',
+    'HEALTH',
+    'HOUSE BILLS',
+    'BILLS & UTILITIES',
+    'ENTERTAINMENT',
+    'HOBBY',
+    'SUBSCRIPTIONS',
+    'PERSONAL CARE',
+    'EDUCATION',
+    'GIFTS',
+    'UNCATEGORIZED'
+  ];
+
+  // Transaction kinds:
+  // 'expense'        -> counts toward real monthly spend
+  // 'income'         -> salary / income
+  // 'cc_bill'        -> credit card bill payment (excluded from spend)
+  // 'transfer'       -> self-transfer / peer transfer (excluded from spend)
+  // 'refund'         -> merchant refund / reversal (offsets or excluded)
+  // 'wallet_topup'   -> gift card / wallet load (adds to wallet balance; excluded if wallet mode = 'on_spend')
+  // 'wallet_spend'   -> debit from a wallet (counts as expense if wallet mode = 'on_spend', excluded if 'on_purchase')
+  // 'verification'   -> ₹0-₹2 card/mandate verification probe (excluded)
+
+  const DEFAULT_WALLETS = [
+    { id: 'swiggy_money', name: 'Swiggy Money', mode: 'on_spend', defaultCategory: 'ONLINE FOOD' },
+    { id: 'amazon_pay', name: 'Amazon Pay', mode: 'on_spend', defaultCategory: 'SHOPPING' },
+    { id: 'zomato_credits', name: 'Zomato Credits', mode: 'on_purchase', defaultCategory: 'ONLINE FOOD' },
+    { id: 'uber_cash', name: 'Uber Cash', mode: 'on_purchase', defaultCategory: 'CAB / AUTO / COMMUTE' }
+  ];
+
+  const DEFAULT_RULES = [
+    // PayZapp / CRED / CC Bill Payments
+    { id: 'r_pz_cc', name: 'PayZapp CC Bill Payment', matchField: 'place', pattern: '^PZ\\s*(HDFC|CREDIT|ICICI|AXIS|SBI)', isRegex: true, actionKind: 'cc_bill', category: 'CC BILL PAYMENT', priority: 100 },
+    { id: 'r_cc_bill_txt', name: 'Credit Card Bill Payment', matchField: 'place', pattern: 'CREDIT CARD BILL PAYMENT|CRED CLUB|CHEQ|CC BILL', isRegex: true, actionKind: 'cc_bill', category: 'CC BILL PAYMENT', priority: 99 },
+
+    // Gift card / voucher portals -> Wallet Top-up
+    { id: 'r_gyftr', name: 'GyFTR Voucher Purchase', matchField: 'place', pattern: 'GYFTR|SMARTBUY|ISHOP|WOOHOO|MAXIMIZE|PARK\\+', isRegex: true, actionKind: 'wallet_topup', walletId: 'swiggy_money', category: 'WALLET TOP-UP', priority: 95 },
+
+    // Groceries (Instamart, BigBasket, Blinkit, Fresh2Home, Nandini + offline groceries)
+    { id: 'r_instamart', name: 'Swiggy Instamart', matchField: 'place', pattern: 'INSTAMART', isRegex: true, actionKind: 'expense', category: 'GROCERIES', priority: 90 },
+    { id: 'r_groceries', name: 'Groceries Merchants', matchField: 'place', pattern: 'BIGBASKET|BB NOW|INNOVATIVE RETAIL|BLINKIT|ZEPTO|FRESH2HOME|FRESHTOHOME|NANDINI|DMART|MILKBASKET|LICIOUS|SUPERMARKET|KIRANA', isRegex: true, actionKind: 'expense', category: 'GROCERIES', priority: 85 },
+
+    // Online Food Delivery (Swiggy delivery, Zomato, etc.)
+    { id: 'r_online_food', name: 'Online Food Delivery', matchField: 'place', pattern: 'ZOMATO|SWIGGY|EATCLUB|BOX8|FAASOS|BEHROUZ|MAGICPIN', isRegex: true, actionKind: 'expense', category: 'ONLINE FOOD', priority: 82 },
+
+    // Restaurants, Cafes & Bars (eating out)
+    { id: 'r_dining', name: 'Restaurants & Dining', matchField: 'place', pattern: 'POPEYES|EVERSUB|SUBWAY|STARBUCKS|THIRD WAVE|COFFEE|BAR |PUB|CAFE|RESTAURANT|KITCHEN|BAKERY|DOMINOS|MCDONALDS|KFC|BURGER|PIZZA|BIRYANI|DARSHINI|UDUPI', isRegex: true, actionKind: 'expense', category: 'RESTAURANTS & DINING', priority: 80 },
+
+    // Tolls & Local Commute (fixes Axio marking FASTag as EXPENSE=No)
+    { id: 'r_fastag', name: 'FASTag & Tolls', matchField: 'place', pattern: 'TOLLPLAZA|TOLL|FASTAG|NHAI', isRegex: true, actionKind: 'expense', category: 'CAB / AUTO / COMMUTE', priority: 88 },
+    { id: 'r_intercity_travel', name: 'Planes, Buses & Trains', matchField: 'place', pattern: 'INDIGO|AIR INDIA|VISTARA|AKASA|SPICEJET|AIRLINES|REDBUS|ABHIBUS|IRCTC|MAKEMYTRIP|GOIBIBO|CLEARTRIP|IXIGO|EASEMYTRIP|YATRA|KSRTC|VRL', isRegex: true, actionKind: 'expense', category: 'PLANE / BUS / TRAIN', priority: 84 },
+    { id: 'r_commute', name: 'Cabs, Autos & Metro', matchField: 'place', pattern: 'UBER|OLA|RAPIDO|NAMMA YATRI|BLUSMART|BMRCL|METRO|PETROL|FUEL|HPCL|BPCL|IOCL', isRegex: true, actionKind: 'expense', category: 'CAB / AUTO / COMMUTE', priority: 80 },
+
+    // Health
+    { id: 'r_health', name: 'Health & Clinics', matchField: 'place', pattern: 'HEALTH SYS|HOSPITAL|PHARMACY|APOLLO|1MG|PHARMEASY|PRACTO|CLINIC|DIAGNOSTIC', isRegex: true, actionKind: 'expense', category: 'HEALTH', priority: 80 },
+
+    // Bills & Utilities
+    { id: 'r_bills', name: 'Telecom & Utilities', matchField: 'place', pattern: 'AIRTEL|JIO|BESCOM|BWSSB|ACT FIBERNET|ELECTRICITY|BROADBAND|GAS BILL|POSTPAID', isRegex: true, actionKind: 'expense', category: 'BILLS & UTILITIES', priority: 80 },
+
+    // HSBC Credit Card default (used primarily for Groceries/Instamart, Utilities, and Swiggy)
+    // Priority 76 sits below Instamart (90), Groceries (85), Online Food (82), Dining (80), Bills (80) — and above Shopping (75)
+    { id: 'r_hsbc_default', name: 'HSBC Card Default (Groceries)', matchField: 'account', pattern: 'HSBC', isRegex: false, actionKind: 'expense', category: 'GROCERIES', priority: 76 },
+
+    // Shopping
+    { id: 'r_shopping', name: 'Online & Retail Shopping', matchField: 'place', pattern: 'UNIQLO|NYKAA|FSN ECOMMERCE|MEESHO|MYNTRA|FLIPKART|AJIO|DECATHLON|ZARA|H&M|AMAZON(?! PAY)', isRegex: true, actionKind: 'expense', category: 'SHOPPING', priority: 75 },
+
+    // Hobby
+    { id: 'r_hobby', name: 'Hobby & Specialty', matchField: 'place', pattern: 'FRACTION 9|STEAM|PLAYSTATION|KINDLE', isRegex: true, actionKind: 'expense', category: 'HOBBY', priority: 75 }
+  ];
+
+  // Normalize Axio's inconsistent category labels into clean canonical names
+  function normalizeCategory(rawCat) {
+    if (!rawCat) return 'UNCATEGORIZED';
+    const c = rawCat.trim().toUpperCase();
+    const map = {
+      'SWIGGY/ZOMATO': 'ONLINE FOOD',
+      'COMMON FOOD': 'ONLINE FOOD',
+      'ONLINE FOOD': 'ONLINE FOOD',
+      'FOOD & DRINKS': 'RESTAURANTS & DINING',
+      'FOOD': 'RESTAURANTS & DINING',
+      'RESTAURANTS & DINING': 'RESTAURANTS & DINING',
+      'GROCERIES': 'GROCERIES',
+      'SHOPPING': 'SHOPPING',
+      'PLANE/TRAIN/SHIP/BUS': 'PLANE / BUS / TRAIN',
+      'PLANE / BUS / TRAIN': 'PLANE / BUS / TRAIN',
+      'TRAVEL': 'CAB / AUTO / COMMUTE',
+      'CAB / AUTO / COMMUTE': 'CAB / AUTO / COMMUTE',
+      'HEALTH': 'HEALTH',
+      'HOUSE BILLS': 'HOUSE BILLS',
+      'BILLS': 'BILLS & UTILITIES',
+      'BILLS & UTILITIES': 'BILLS & UTILITIES',
+      'ENTERTAINMENT': 'ENTERTAINMENT',
+      'HOBBY': 'HOBBY',
+      'UNKNOWN': 'UNCATEGORIZED',
+      'OTHERS': 'UNCATEGORIZED',
+      'SALARY': 'SALARY',
+      'CREDIT': 'INCOME / CREDIT',
+      'TRANSFER': 'TRANSFER',
+      'REFUND': 'REFUND',
+      'BILL PAYMENT': 'CC BILL PAYMENT',
+      'RECHARGE': 'WALLET TOP-UP'
+    };
+    return map[c] || c;
+  }
+
+  function parseAmount(val) {
+    if (typeof val === 'number') return val;
+    if (!val) return 0;
+    const cleaned = String(val).replace(/[₹,\s"']/g, '');
+    const n = parseFloat(cleaned);
+    return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+  }
+
+  function parseTimeTo24h(timeStr) {
+    if (!timeStr) return '00:00';
+    const m = String(timeStr).trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+    if (!m) return '00:00';
+    let h = parseInt(m[1], 10);
+    const min = m[2];
+    const ampm = m[3] ? m[3].toUpperCase() : null;
+    if (ampm === 'PM' && h < 12) h += 12;
+    if (ampm === 'AM' && h === 12) h = 0;
+    return `${String(h).padStart(2, '0')}:${min}`;
+  }
+
+  // RFC-4180 CSV parser (handles quoted fields with commas)
+  function parseCSVText(text) {
+    const rows = [];
+    let row = [];
+    let field = '';
+    let inQuotes = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (text[i + 1] === '"') {
+            field += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          field += ch;
+        }
+      } else {
+        if (ch === '"') {
+          inQuotes = true;
+        } else if (ch === ',') {
+          row.push(field);
+          field = '';
+        } else if (ch === '\r') {
+          // ignore
+        } else if (ch === '\n') {
+          row.push(field);
+          rows.push(row);
+          row = [];
+          field = '';
+        } else {
+          field += ch;
+        }
+      }
+    }
+    if (field.length > 0 || row.length > 0) {
+      row.push(field);
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  function makeId(prefix, parts) {
+    const str = parts.join('|');
+    let hash = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      hash ^= str.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return `${prefix}_${(hash >>> 0).toString(36)}`;
+  }
+
+  function detectBankFromAccount(account) {
+    const a = (account || '').toUpperCase();
+    if (a.includes('HDFC')) return 'HDFC';
+    if (a.includes('ICICI')) return 'ICICI';
+    if (a.includes('SBI')) return 'SBI';
+    if (a.includes('AXIS')) return 'Axis';
+    if (a.includes('DCB')) return 'DCB';
+    if (a.includes('BOB')) return 'BoB';
+    if (a.includes('AU ')) return 'AU';
+    if (a.includes('HSBC')) return 'HSBC';
+    if (a.includes('SWIGGY MONEY')) return 'Swiggy Money';
+    if (a.includes('AMAZON PAY')) return 'Amazon Pay';
+    return account || 'Other';
+  }
+
+  function detectWalletFromAccount(account) {
+    const a = (account || '').toUpperCase();
+    if (a.includes('SWIGGY MONEY')) return 'swiggy_money';
+    if (a.includes('AMAZON PAY')) return 'amazon_pay';
+    if (a.includes('ZOMATO')) return 'zomato_credits';
+    if (a.includes('UBER')) return 'uber_cash';
+    return null;
+  }
+
+  // Parse Axio CSV report
+  function parseAxioCSV(csvText) {
+    const rows = parseCSVText(csvText);
+    let headerIdx = -1;
+    let ownerName = '';
+
+    for (let i = 0; i < Math.min(rows.length, 20); i++) {
+      const r = rows[i].map(c => (c || '').trim());
+      if (r[0].toUpperCase() === 'NAME' && r[1]) {
+        ownerName = r[1].trim();
+      }
+      if (r.includes('DATE') && r.includes('AMOUNT') && (r.includes('PLACE') || r.includes('ACCOUNT'))) {
+        headerIdx = i;
+        break;
+      }
+    }
+
+    if (headerIdx === -1) {
+      throw new Error('Could not find Axio CSV header row (DATE, TIME, PLACE, AMOUNT, DR/CR, ACCOUNT).');
+    }
+
+    const headers = rows[headerIdx].map(h => h.trim().toUpperCase());
+    const idx = (name) => headers.indexOf(name);
+    const transactions = [];
+    const seenKeys = {};
+
+    for (let i = headerIdx + 1; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r || r.length < 5) continue;
+      const date = (r[idx('DATE')] || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue; // skips blank & footer rows
+
+      const timeRaw = (r[idx('TIME')] || '').trim();
+      const time24 = parseTimeTo24h(timeRaw);
+      const place = (r[idx('PLACE')] || '').trim();
+      const amount = parseAmount(r[idx('AMOUNT')]);
+      const drcr = (r[idx('DR/CR')] || 'DR').trim().toUpperCase();
+      const account = (r[idx('ACCOUNT')] || '').replace(/\s+/g, ' ').trim();
+      const axioExpense = (r[idx('EXPENSE')] || '').trim();
+      const axioIncome = (r[idx('INCOME')] || '').trim();
+      const axioCategory = (r[idx('CATEGORY')] || '').trim();
+      const tags = (r[idx('TAGS')] || '').trim();
+      const note = (r[idx('NOTE')] || '').trim();
+
+      const dedupKey = `${date}|${time24}|${place}|${amount}|${drcr}|${account}`;
+      const occ = seenKeys[dedupKey] || 0;
+      seenKeys[dedupKey] = occ + 1;
+
+      const tx = {
+        id: makeId('ax', [date, time24, place, amount, drcr, account, occ]),
+        source: 'axio',
+        sources: ['axio'],
+        date,
+        time: time24,
+        timeDisplay: timeRaw || time24,
+        timestamp: `${date}T${time24}:00`,
+        place,
+        merchantKey: normalizeMerchantKey(place),
+        amount,
+        drcr,
+        account,
+        bank: detectBankFromAccount(account),
+        walletId: detectWalletFromAccount(account),
+        axioExpense,
+        axioIncome,
+        axioCategory,
+        category: normalizeCategory(axioCategory),
+        kind: 'expense',
+        kindReason: '',
+        tags,
+        note,
+        manualOverride: false,
+        duplicateOf: null,
+        flags: []
+      };
+
+      transactions.push(tx);
+    }
+
+    return { ownerName, transactions };
+  }
+
+  function normalizeMerchantKey(place) {
+    return (place || '')
+      .toUpperCase()
+      .replace(/^RAZ\*/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  // =========================================================================
+  // Indian Bank Email Parser (for Gmail sync JSON or pasted .eml / text)
+  // Supports: HDFC, ICICI, SBI, Axis, DCB, BoB, AU, HSBC, Amazon Pay, Swiggy Money
+  // =========================================================================
+  function parseBankEmail({ subject = '', from = '', date = '', body = '' }) {
+    const fullText = `${subject}\n${body}`.replace(/\r/g, ' ');
+    const lower = fullText.toLowerCase();
+    const subjLower = subject.toLowerCase();
+    const fromLower = from.toLowerCase();
+
+    // 1. Reject marketing / promotional sender domains immediately
+    if (/(mailers\.|offers\.|marketing\.|newsletter|promo@|promotions@)/i.test(fromLower)) {
+      return null;
+    }
+
+    // 2. Reject failed payments, low-balance reminders, OTP, statements, loans, limits, offers
+    if (/(otp|one time password|verification code|statement|e-statement|newsletter|pre-approved|loan|smartemi|credit limit|limit increase|minimum amount due|total amount due|bill is generated|bill due|payment due|payment reminder|reward points|cashback offer|wishlist savings|offers for|kyc|auto-pay mandate|e-mandate|standing instruction|login alert|password)/i.test(subjLower)) {
+      return null;
+    }
+    if (/(has failed|payment failed|transaction failed|declined|pre-approved loan|personal loan up to|loan on credit card|credit limit enhancement|minimum amount due|total amount due|statement for the period|download your statement|is below inr|eligible for conversion|eligible loan amount)/i.test(lower)) {
+      return null;
+    }
+
+    // 2b. Swiggy & Instamart Order Receipts (noreply@swiggy.in vs noreply@instamart.in)
+    if (/(swiggy|instamart)/i.test(fromLower) && /(order|instamart|delivered|summary|invoice|receipt)/i.test(lower) &&
+        !/(swiggy money.*credited|gift card|voucher|offer|coupon|unsubscribe.*promo)/i.test(subjLower)) {
+      const cleanFull = fullText.replace(/&#8377;|&#x20b9;/gi, '₹');
+      const isInstamart = /instamart/i.test(fromLower) || /instamart/i.test(subjLower) || /swiggy instamart/i.test(cleanFull);
+      const NUM = '([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)';
+      const CUR = '(?:INR|Rs\\.?|₹)';
+
+      let amount = 0;
+      // Swiggy Food emails write: "Paid Via Swiggy Money ₹485" or "Paid Via Credit/Debit card ₹1807" (can have split payments)
+      const paidViaRe = new RegExp(`Paid\\s+Via\\s+[A-Za-z0-9\\/ &+\\-]{1,35}?\\s*${CUR}\\s*${NUM}`, 'gi');
+      let pvMatch;
+      let paidViaSum = 0;
+      while ((pvMatch = paidViaRe.exec(cleanFull)) !== null) {
+        paidViaSum += parseAmount(pvMatch[1]);
+      }
+
+      if (paidViaSum > 0) {
+        amount = Math.round(paidViaSum * 100) / 100;
+      } else {
+        const totalPatterns = [
+          new RegExp(`(?:grand total|order total|bill total|total paid|amount paid|to pay|final bill)\\s*[:\\-]?\\s*${CUR}\\s*${NUM}`, 'i'),
+          new RegExp(`${CUR}\\s*${NUM}\\s*(?:paid|debited)`, 'i')
+        ];
+        for (const pat of totalPatterns) {
+          const m = cleanFull.match(pat);
+          if (m && m[1]) { amount = parseAmount(m[1]); break; }
+        }
+      }
+
+      if (amount > 0) {
+        let restaurant = '';
+        let itemsSummary = '';
+
+        if (!isInstamart) {
+          // Extract restaurant after "ORDER JOURNEY <Restaurant Name> <Address...>"
+          const ojMatch = cleanFull.match(/ORDER\s+JOURNEY\s+([A-Za-z0-9&'’.,() -]{2,48}?)(?=\s+(?:Shop\s*No|No\.?\s*[\d#-]|#\s*\d|\d{1,5}\s*[,A-Za-z\/\-]|Ground|First|Second|1st|2nd|3rd|Floor|Plot|Survey|Municipal|Muncipal|Old\s+Ward|Building|Bldg|Near|Opp|Next\s+To|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b)/i);
+          if (ojMatch && ojMatch[1]) {
+            restaurant = ojMatch[1].trim().replace(/[.,:;\-#]+$/, '').trim();
+          } else {
+            const restMatch = cleanFull.match(/(?:ordered from|order from|restaurant\s*[:\-])\s*([A-Za-z0-9&'., -]{2,42}?)(?:\s+has been|\s+was|\s+is|\s+on|\n|\r|$)/i);
+            if (restMatch && restMatch[1]) restaurant = restMatch[1].trim().replace(/[.,:;]+$/, '');
+          }
+
+          // Extract food items between "BILL DETAILS" and Packaging/Platform/Delivery/Taxes/Paid Via
+          const billBlock = cleanFull.match(/BILL\s+DETAILS\s+([\s\S]{3,400}?)(?:Restaurant\s+Packaging|Platform\s+fee|Delivery\s+Fee|Taxes|Paid\s+Via)/i);
+          if (billBlock && billBlock[1]) {
+            const foodItems = [...billBlock[1].matchAll(/([A-Za-z0-9&'’()., -]{2,45}?)\s+x\d+\s*₹/g)]
+              .map(m => m[1].replace(/₹[0-9.,]+/g, '').trim())
+              .filter(Boolean);
+            if (foodItems.length) itemsSummary = foodItems.slice(0, 3).join(', ');
+          }
+        } else {
+          // Extract Instamart items between "Order Items" and "Order Summary"
+          const imBlock = cleanFull.match(/Order\s+Items\s+([\s\S]{3,600}?)\s+Order\s+Summary/i);
+          if (imBlock && imBlock[1]) {
+            const imItems = [...imBlock[1].matchAll(/\d+\s*x\s*([^₹]{2,45}?)\s*₹/g)]
+              .map(m => m[1].trim().replace(/,.*$/, ''))
+              .filter(Boolean);
+            if (imItems.length) itemsSummary = imItems.slice(0, 4).join(', ');
+          }
+        }
+
+        let isoDate = new Date().toISOString().slice(0, 10);
+        let time24 = '00:00';
+        if (date) {
+          const d = new Date(date);
+          if (!isNaN(d.getTime())) {
+            isoDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            time24 = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+          }
+        }
+        const place = isInstamart ? 'SWIGGY INSTAMART' : (restaurant ? `SWIGGY — ${restaurant.toUpperCase()}` : 'SWIGGY');
+        const noteText = itemsSummary
+          ? `Items: ${itemsSummary}`
+          : (isInstamart ? 'Swiggy Instamart receipt' : (restaurant ? `Restaurant: ${restaurant}` : subject.slice(0, 80)));
+
+        return {
+          id: makeId('sw', [isoDate, time24, place, amount]),
+          source: 'gmail',
+          sources: ['gmail'],
+          isSwiggyReceipt: true,
+          swiggyType: isInstamart ? 'instamart' : 'food',
+          swiggyRestaurant: restaurant,
+          swiggyItems: itemsSummary,
+          date: isoDate,
+          time: time24,
+          timeDisplay: time24,
+          timestamp: `${isoDate}T${time24}:00`,
+          place,
+          merchantKey: isInstamart ? 'SWIGGY INSTAMART' : (restaurant ? `SWIGGY — ${restaurant.toUpperCase()}` : 'SWIGGY'),
+          amount,
+          drcr: 'DR',
+          account: isInstamart ? 'Swiggy Instamart' : 'Swiggy Food',
+          bank: 'Swiggy Money',
+          walletId: 'swiggy_money',
+          axioExpense: '',
+          axioIncome: '',
+          axioCategory: '',
+          category: isInstamart ? 'GROCERIES' : 'ONLINE FOOD',
+          kind: 'wallet_spend',
+          kindReason: noteText,
+          tags: '#SwiggyReceipt',
+          note: noteText,
+          manualOverride: false,
+          duplicateOf: null,
+          flags: [isInstamart ? 'Receipt: Instamart' : 'Receipt: Food']
+        };
+      }
+    }
+
+    // 3. Must contain a real transaction action word
+    const hasTxVerb = /(debited|debit intimation|credit intimation|spent|paid|deducted|used at|used for a transaction|purchase of|transaction of|txn of|credited|received|refund of|payment of|withdrawn|is approved)/i.test(lower);
+    if (!hasTxVerb) return null;
+
+    // 4. Extract amount directly next to a transaction verb (avoids grabbing Available Limit / Balance!)
+    const NUM = '([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)';
+    const CUR = '(?:INR|Rs\\.?|₹)';
+    const verbAmountPatterns = [
+      new RegExp(`(?:debited|spent|paid|deducted|credited|received|withdrawn|refund(?:ed)?|transaction|txn|purchase|payment)\\s+(?:by|for|of|with)?\\s*${CUR}\\s*${NUM}`, 'i'),
+      new RegExp(`${CUR}\\s*${NUM}\\s*(?:has been|was|is)?\\s*(?:successfully\\s+)?(?:debited|spent|paid|deducted|credited|received|withdrawn|used|transferred)`, 'i'),
+      new RegExp(`(?:amount|total paid|order total)\\s*[:\\-]?\\s*${CUR}\\s*${NUM}`, 'i')
+    ];
+
+    let amtStr = null;
+    for (const pat of verbAmountPatterns) {
+      const m = fullText.match(pat);
+      if (m && m[1]) {
+        amtStr = m[1];
+        break;
+      }
+    }
+    if (!amtStr) {
+      const subjAmt = subject.match(new RegExp(`${CUR}\\s*${NUM}`, 'i'));
+      if (subjAmt && subjAmt[1]) amtStr = subjAmt[1];
+    }
+    if (!amtStr) return null;
+
+    const amount = parseAmount(amtStr);
+    if (amount <= 0) return null;
+
+    // 5. Determine DR / CR
+    let drcr = 'DR';
+    if (/(credited|received|refund|cashback credited|added to your|deposited|reversed)/i.test(lower) &&
+        !/(debited|spent|paid|deducted|used at|used for a transaction|purchase|withdrawn|is approved)/i.test(lower)) {
+      drcr = 'CR';
+    }
+
+    // 6. Identify Bank / Wallet
+    let bank = 'Bank Email';
+    let walletId = null;
+    if (/hdfc/i.test(fromLower) || /hdfc bank/i.test(lower)) bank = 'HDFC';
+    else if (/icici/i.test(fromLower) || /icici bank/i.test(lower)) bank = 'ICICI';
+    else if (/sbi|sbicard/i.test(fromLower) || /state bank|sbi card/i.test(lower)) bank = 'SBI';
+    else if (/axis/i.test(fromLower) || /axis bank/i.test(lower)) bank = 'Axis';
+    else if (/dcb/i.test(fromLower) || /dcb bank/i.test(lower)) bank = 'DCB';
+    else if (/bankofbaroda|bobfinancial|bobcard/i.test(fromLower) || /bank of baroda|bob card|bobcard/i.test(lower)) bank = 'BoB';
+    else if (/aubank|au\.bank\.in/i.test(fromLower) || /au small finance|au bank/i.test(lower)) bank = 'AU';
+    else if (/hsbc/i.test(fromLower) || /hsbc/i.test(lower)) bank = 'HSBC';
+    else if (/amazonpay/i.test(fromLower) || /amazon pay/i.test(lower)) { bank = 'Amazon Pay'; walletId = 'amazon_pay'; }
+    else if (/swiggy/i.test(fromLower) && /swiggy money/i.test(lower)) { bank = 'Swiggy Money'; walletId = 'swiggy_money'; }
+
+    // 7. Extract account/card last 4 digits
+    const acctMatch = fullText.match(/(?:a\/c|account|card|ending(?:\s+in|\s+with)?|xx+|x{2,}|\*\*)\s*(?:no\.?\s*)?(?:xx+|x+|\*)?(\d{4})/i);
+    const last4 = acctMatch ? acctMatch[1] : '';
+    const isCard = /credit card|debit card|card ending|card xx/i.test(lower);
+    const account = walletId
+      ? bank
+      : `${bank}${isCard ? (/debit/i.test(lower) ? ' debit' : ' credit') : ''}${last4 ? ' ' + last4 : ''}`.trim();
+
+    // 8. Extract merchant / person / VPA (tuned for HDFC UPI, HDFC CC/Debit, HSBC, SBI, Amazon Pay, etc.)
+    let place = '';
+    const cleanMerchant = (s) => s.trim().replace(/[.,:;]+$/, '').replace(/\s+/g, ' ').toUpperCase();
+
+    // 8a. HDFC UPI Debit: "towards VPA *********98-2@okaxis (THOMAS MATHEW AYALLORE) on 13-12-26"
+    const hdfcUpiDebit = body.match(/towards\s+VPA\s+\S+\s*\(([^)]+)\)/i);
+    // 8b. HDFC UPI Credit: "Sender: NIRNAY NIKHIL WANKHEDE (VPA: ...)"
+    const hdfcUpiCredit = body.match(/Sender:\s*([^(\n]+?)(?:\s*\(VPA|\s+c\.|\n|$)/i);
+    // 8c. NPCI / DCB / ICICI / SBI / Axis / BoB UPI narration: "UPI/DR/634512345678/MERCHANT NAME/..." or "UPI/634512345678/MERCHANT NAME/..." or "UPI-MERCHANT NAME-..."
+    const npciUpiSlash = body.match(/UPI\/(?:(?:DR|CR|P2M|P2A|P2P)\/)?(?:\d{9,15}\/)?([A-Za-z0-9@._&' -]{2,42}?)(?:\/|\s+on\b|\.|,|\n|$)/i);
+    const npciUpiDash = body.match(/UPI-([A-Za-z0-9._&' -]{2,42}?)-[A-Za-z0-9@._-]+/i);
+    // 8d. Amazon Pay subject: "Your payment of ₹ 335.0 to Blinkit. was successful" or "Rs 354.00 was paid on Amazon.in"
+    const amzTo = subject.match(/(?:payment(?:\s+of\s+[^t]+)?\s+to|paid\s+on)\s+([A-Za-z0-9._&' -]{2,40}?)(?:\s+was\s+successful|\s+is\s+approved|$)/i);
+    // 8e. Standard Bank "towards <MERCHANT> on 15 Dec" or "at <MERCHANT> on 14/12/26" or "to <MERCHANT> on"
+    const bankMerch = body.match(/(?:towards|at|to\s+beneficiary|transferred\s+to)\s+([A-Za-z0-9@._*&'\/ -]{2,45}?)(?:\s+on\s+\d{1,2}[\s\/\-]|\s+via|\s+ref|\.\.|\.\s|\n|$)/i);
+
+    if (hdfcUpiDebit && hdfcUpiDebit[1]) {
+      place = cleanMerchant(hdfcUpiDebit[1]);
+    } else if (hdfcUpiCredit && hdfcUpiCredit[1]) {
+      place = cleanMerchant(hdfcUpiCredit[1]);
+    } else if (npciUpiSlash && npciUpiSlash[1] && !/^\d+$/.test(npciUpiSlash[1].trim())) {
+      place = cleanMerchant(npciUpiSlash[1]);
+    } else if (npciUpiDash && npciUpiDash[1] && !/^\d+$/.test(npciUpiDash[1].trim())) {
+      place = cleanMerchant(npciUpiDash[1]);
+    } else if (amzTo && amzTo[1]) {
+      place = cleanMerchant(amzTo[1]);
+    } else if (bankMerch && bankMerch[1]) {
+      const cand = cleanMerchant(bankMerch[1]);
+      if (cand.length >= 2 && !/^(YOUR|THE|ACCOUNT|CARD|INR|RS|HTTPS|HTTP)$/i.test(cand)) {
+        place = cand;
+      }
+    }
+    if (!place) {
+      place = cleanMerchant(subject.slice(0, 42)) || `${bank.toUpperCase()} TXN`;
+    }
+
+    // 9. Parse date in local timezone
+    let isoDate = new Date().toISOString().slice(0, 10);
+    let time24 = '00:00';
+    if (date) {
+      const d = new Date(date);
+      if (!isNaN(d.getTime())) {
+        isoDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        time24 = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      }
+    }
+
+    return {
+      id: makeId('gm', [isoDate, time24, place, amount, drcr, account]),
+      source: 'gmail',
+      sources: ['gmail'],
+      date: isoDate,
+      time: time24,
+      timeDisplay: time24,
+      timestamp: `${isoDate}T${time24}:00`,
+      place,
+      merchantKey: normalizeMerchantKey(place),
+      amount,
+      drcr,
+      account,
+      bank,
+      walletId,
+      axioExpense: '',
+      axioIncome: '',
+      axioCategory: '',
+      category: 'UNCATEGORIZED',
+      kind: drcr === 'CR' ? 'income' : 'expense',
+      kindReason: `${bank} email`,
+      tags: amount < 500 ? '#Sub500Email' : '#Email',
+      note: subject.slice(0, 100),
+      manualOverride: false,
+      duplicateOf: null,
+      flags: []
+    };
+  }
+
+  // =========================================================================
+  // Classification, CC-Bill Pairing, Transfer Pairing, Wallet Ledger & Dedupe
+  // =========================================================================
+  function classifyAll(transactions, { rules = DEFAULT_RULES, merchantMemory = {}, wallets = DEFAULT_WALLETS, ownerName = '' } = {}) {
+    const sortedRules = [...rules].sort((a, b) => (b.priority || 0) - (a.priority || 0));
+    const walletMap = Object.fromEntries(wallets.map(w => [w.id, w]));
+    const ownerTokens = ownerName
+      .toUpperCase()
+      .split(/\s+/)
+      .filter(t => t.length >= 3);
+
+    // Clone & reset derived fields (preserving manualOverride)
+    const list = transactions.map(t => ({
+      ...t,
+      flags: [],
+      duplicateOf: null
+    }));
+
+    // Pass 1: Individual transaction classification
+    for (const tx of list) {
+      if (tx.manualOverride) continue;
+
+      const placeUpper = (tx.place || '').toUpperCase();
+      const acctUpper = (tx.account || '').toUpperCase();
+      const axioCatUpper = (tx.axioCategory || '').toUpperCase();
+
+      // 1a. Tiny card/mandate verification probes (₹0 - ₹2)
+      if (tx.amount <= 2 && /(GOOGLE\s*PLAY|ZOMATO|SWIGGY|RAZORPAY|CRED|AMAZON|NETFLIX|SPOTIFY)/i.test(placeUpper)) {
+        tx.kind = 'verification';
+        tx.category = 'VERIFICATION';
+        tx.kindReason = '₹0–₹2 card/mandate check';
+        continue;
+      }
+
+      // 1b. Refunds
+      if (tx.drcr === 'CR' && (axioCatUpper === 'REFUND' || /REFUND|REVERSAL/i.test(placeUpper))) {
+        tx.kind = 'refund';
+        tx.category = 'REFUND';
+        tx.kindReason = 'Merchant refund';
+        continue;
+      }
+
+      // 1c. Wallet account credits (e.g. Swiggy Money +2,000 CR)
+      if (tx.walletId && tx.drcr === 'CR') {
+        tx.kind = 'wallet_credit_mirror';
+        tx.category = 'WALLET TOP-UP';
+        tx.kindReason = `Wallet load mirror (${walletMap[tx.walletId]?.name || tx.walletId})`;
+        continue;
+      }
+
+      // 1d. Wallet account debits (e.g. Swiggy Money, Amazon Pay, or standalone Swiggy/Instamart receipts)
+      if (tx.walletId && tx.drcr === 'DR') {
+        const w = walletMap[tx.walletId];
+        tx.kind = 'wallet_spend';
+        if (tx.isSwiggyReceipt) {
+          tx.category = tx.swiggyType === 'instamart' ? 'GROCERIES' : 'ONLINE FOOD';
+          tx.flags.push(tx.swiggyType === 'instamart' ? 'Receipt: Instamart' : 'Receipt: Food');
+          continue;
+        }
+        tx.category = normalizeCategory(tx.axioCategory);
+        tx.kindReason = w?.mode === 'on_spend'
+          ? `Counted on wallet spend (${w.name})`
+          : `Excluded (counted when ${w?.name || 'wallet'} voucher bought)`;
+        // Leave UNCATEGORIZED for now so merchant memory & rules (Blinkit, 1mg, Instamart, Bills) can classify it below!
+      }
+
+      // 1e. Salary / Income / Family Splitwise Reimbursements (CR)
+      if (tx.drcr === 'CR') {
+        const memCr = merchantMemory[tx.merchantKey];
+        if (memCr) {
+          tx.kind = memCr.kind || 'reimbursement';
+          tx.category = memCr.category || 'FAMILY & SPLITWISE';
+          tx.kindReason = 'Merchant memory rule';
+          continue;
+        }
+        // Check if inbound CR is from a Family / Splitwise member (reimbursement!)
+        const famRule = sortedRules.find(r => r.familyMember && new RegExp(r.pattern, 'i').test(placeUpper));
+        if (famRule) {
+          tx.kind = 'reimbursement';
+          tx.category = 'FAMILY & SPLITWISE';
+          tx.familyMember = famRule.familyMember;
+          tx.kindReason = `Splitwise / Family reimbursement from ${famRule.familyMember}`;
+          continue;
+        }
+        if (axioCatUpper === 'SALARY' || tx.axioIncome === 'Yes') {
+          tx.kind = 'income';
+          tx.category = 'SALARY';
+          tx.kindReason = 'Salary / Income';
+        } else if (axioCatUpper === 'BILL PAYMENT' || /CREDIT CARD BILL PAYMENT/i.test(placeUpper)) {
+          tx.kind = 'cc_bill';
+          tx.category = 'CC BILL PAYMENT';
+          tx.kindReason = 'CC bill payment received';
+        } else {
+          tx.kind = 'transfer';
+          tx.category = 'TRANSFER / CREDIT';
+          tx.kindReason = 'Inbound credit / transfer (non-salary)';
+        }
+        continue;
+      }
+
+      // 1f. Merchant Memory (user-taught overrides)
+      const mem = merchantMemory[tx.merchantKey];
+      if (mem) {
+        tx.kind = mem.kind || (tx.walletId ? 'wallet_spend' : 'expense');
+        tx.category = mem.category || tx.category;
+        if (mem.walletId) tx.walletId = mem.walletId;
+        tx.kindReason = 'Merchant memory rule';
+        continue;
+      }
+
+      // 1g. Custom & Built-in Rules
+      // Preserve offline Axio GROCERIES unless overridden by a higher-priority non-expense rule (like CC bill/wallet top-up)
+      const isAxioGroceries = tx.source === 'axio' && axioCatUpper === 'GROCERIES';
+      let matchedRule = null;
+      for (const rule of sortedRules) {
+        const hay = rule.matchField === 'account' ? acctUpper : placeUpper;
+        let hit = false;
+        try {
+          if (rule.isRegex) {
+            hit = new RegExp(rule.pattern, 'i').test(hay);
+          } else {
+            hit = hay.includes((rule.pattern || '').toUpperCase());
+          }
+        } catch {
+          hit = false;
+        }
+        if (hit) {
+          matchedRule = rule;
+          break;
+        }
+      }
+
+      if (matchedRule) {
+        if (!tx.walletId) {
+          tx.kind = matchedRule.actionKind || 'expense';
+          const keepAxioBill = matchedRule.id === 'r_hsbc_default' && (axioCatUpper === 'HOUSE BILLS' || axioCatUpper === 'BILLS');
+          tx.category = (isAxioGroceries && tx.kind === 'expense')
+            ? 'GROCERIES'
+            : keepAxioBill
+              ? normalizeCategory(tx.axioCategory)
+              : (matchedRule.category || tx.category);
+          if (matchedRule.familyMember) tx.familyMember = matchedRule.familyMember;
+          if (matchedRule.walletId && matchedRule.actionKind === 'wallet_topup') {
+            tx.walletId = matchedRule.walletId;
+          }
+          tx.kindReason = `Rule: ${matchedRule.name}`;
+        } else if (tx.category === 'UNCATEGORIZED' || (tx.walletId === 'swiggy_money' && tx.category === 'RESTAURANTS & DINING')) {
+          // For Swiggy Money, preserve GROCERIES (Instamart) but route generic Swiggy food spends to ONLINE FOOD
+          tx.category = matchedRule.category || tx.category;
+        }
+        continue;
+      }
+
+      // 1h. Transfers / Net Banking / Owner Self-transfers
+      if (axioCatUpper === 'TRANSFER' || /NET BANKING/i.test(placeUpper)) {
+        tx.kind = 'transfer';
+        tx.category = 'TRANSFER';
+        tx.kindReason = 'Bank / UPI transfer';
+        continue;
+      }
+      if (ownerTokens.length > 0 && ownerTokens.some(tok => placeUpper.includes(tok))) {
+        tx.kind = 'transfer';
+        tx.category = 'TRANSFER';
+        tx.kindReason = 'Self-transfer';
+        continue;
+      }
+
+      // 1i. Default debit handling (and wallet fallback category if no rule matched)
+      if (!tx.walletId) {
+        tx.kind = 'expense';
+        tx.category = normalizeCategory(tx.axioCategory);
+        const isLikelyUpi = !/credit/i.test(tx.account) && (
+          /upi|@/i.test(`${tx.place} ${tx.note} ${tx.account}`) ||
+          !/debit card/i.test(tx.account)
+        );
+        if (tx.category === 'UNCATEGORIZED' && tx.amount > 0 && tx.amount < 500 && isLikelyUpi) {
+          tx.category = 'CAB / AUTO / COMMUTE';
+          tx.kindReason = 'Auto-rule: Unspecified UPI < ₹500 (Cab/Auto)';
+        } else {
+          tx.kindReason = tx.source === 'axio' ? 'From Axio' : `${tx.bank} email`;
+        }
+      } else if (tx.category === 'UNCATEGORIZED') {
+        const w = walletMap[tx.walletId];
+        tx.category = w?.defaultCategory || 'UNCATEGORIZED';
+      }
+    }
+
+    // Pass 2: Pair matching for CC Bill Payments & Self-Transfers (catches Axio bugs!)
+    // Example: HDFC debit 9475 DR 149,998 (PZHDFCC11473565) <-> HDFC credit 6621 CR 149,998 (CREDIT CARD BILL PAYMENT)
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      if (a.drcr !== 'DR' || a.manualOverride) continue;
+      for (let j = 0; j < list.length; j++) {
+        if (i === j) continue;
+        const b = list[j];
+        if (b.drcr !== 'CR') continue;
+        if (Math.abs(a.amount - b.amount) > 0.01) continue;
+        const dayDiff = Math.abs(daysBetween(a.date, b.date));
+        if (dayDiff > 2) continue;
+
+        if (b.kind === 'cc_bill' || /credit/i.test(b.account)) {
+          if (a.kind !== 'cc_bill') {
+            a.kind = 'cc_bill';
+            a.category = 'CC BILL PAYMENT';
+            a.kindReason = `Matched CC bill credit on ${b.account}`;
+            a.flags.push('Auto-fixed CC bill');
+          }
+          break;
+        }
+        if (a.bank !== b.bank && a.amount >= 1000 && (a.kind === 'expense' || a.kind === 'transfer')) {
+          if (/NET BANKING|UPI|TRANSFER/i.test(a.place) || b.kind === 'transfer') {
+            a.kind = 'transfer';
+            a.category = 'TRANSFER';
+            a.kindReason = `Matched transfer to ${b.account}`;
+            a.flags.push('Paired self-transfer');
+          }
+        }
+      }
+    }
+
+    // Pass 3: Duplicate Detection & Swiggy Receipt Enrichment
+    // Sort Axio first, then bank Gmail alerts, then Swiggy order receipts last so receipts enrich existing txns
+    const sourceOrder = (t) => (t.source === 'axio' ? 0 : t.isSwiggyReceipt ? 2 : 1);
+    const ordered = [...list].sort((a, b) => sourceOrder(a) - sourceOrder(b));
+    const seen = [];
+    for (const tx of ordered) {
+      let dupMatch = null;
+      for (const prev of seen) {
+        if (prev.duplicateOf) continue;
+        if (prev.drcr !== tx.drcr) continue;
+
+        const dDiff = Math.abs(daysBetween(prev.date, tx.date));
+
+        // 3a. Swiggy Receipt Enrichment: match against Swiggy / Swiggy Money txn within ±1 day & ₹1.50 rounding
+        if (tx.isSwiggyReceipt && dDiff <= 1 && Math.abs(prev.amount - tx.amount) <= 1.5 &&
+            (/SWIGGY|INSTAMART/i.test(prev.place) || prev.walletId === 'swiggy_money')) {
+          dupMatch = prev;
+          tx.duplicateOf = prev.id;
+          if (!prev.sources.includes('gmail')) prev.sources.push('gmail');
+          if (!prev.manualOverride) {
+            prev.category = tx.swiggyType === 'instamart' ? 'GROCERIES' : 'ONLINE FOOD';
+          }
+          if (tx.swiggyType === 'instamart') {
+            prev.place = 'SWIGGY INSTAMART';
+            prev.merchantKey = 'SWIGGY INSTAMART';
+          } else if (tx.swiggyRestaurant) {
+            prev.place = `SWIGGY — ${tx.swiggyRestaurant.toUpperCase()}`;
+            prev.merchantKey = prev.place;
+          }
+          const detailLine = tx.swiggyItems ? `Items: ${tx.swiggyItems}` : (tx.swiggyRestaurant ? `Restaurant: ${tx.swiggyRestaurant}` : 'Verified via Swiggy receipt');
+          prev.kindReason = detailLine;
+          prev.note = detailLine;
+          const badge = tx.swiggyType === 'instamart' ? 'Receipt: Instamart' : 'Receipt: Food';
+          if (!prev.flags.includes(badge)) prev.flags.push(badge);
+          break;
+        }
+
+        if (Math.abs(prev.amount - tx.amount) > 0.01) continue;
+
+        // 3b. Cross-source duplicate (Axio + Gmail): same date & exact amount (even if Amazon Pay UPI <-> DCB bank)
+        const sameBankOrMerch = prev.bank === tx.bank || prev.merchantKey === tx.merchantKey;
+        const exactSameDayAmt = dDiff === 0 && (prev.walletId === 'amazon_pay' || tx.walletId === 'amazon_pay' || sameBankOrMerch);
+        if (prev.source !== tx.source && ((dDiff <= 1 && sameBankOrMerch) || exactSameDayAmt)) {
+          dupMatch = prev;
+          tx.duplicateOf = prev.id;
+          tx.flags.push('Merged duplicate (Axio + Gmail)');
+          if (!prev.sources.includes(tx.source)) prev.sources.push(tx.source);
+          // Enrich Axio's cryptic VPA/note with cleaner Gmail merchant name if helpful
+          if (tx.source === 'gmail' && tx.place && prev.place.includes('@') && !tx.place.includes('@')) {
+            prev.note = prev.note ? `${prev.note} • ${tx.place}` : tx.place;
+          }
+          break;
+        }
+        // 3c. Same-minute exact duplicate in same source (e.g. Axio logged GYFTR twice at 17:02)
+        if (prev.source === tx.source && prev.date === tx.date && prev.time === tx.time &&
+            prev.merchantKey === tx.merchantKey && prev.account === tx.account) {
+          tx.flags.push('Possible duplicate (same minute)');
+          prev.flags.push('Possible duplicate (same minute)');
+        }
+      }
+      if (!dupMatch) seen.push(tx);
+    }
+
+    // Pass 4: Determine whether each tx counts toward real spend
+    for (const tx of list) {
+      if (tx.duplicateOf) {
+        tx.countsAsSpend = false;
+        continue;
+      }
+      if (tx.kind === 'expense') {
+        tx.countsAsSpend = true;
+      } else if (tx.kind === 'wallet_spend') {
+        const w = walletMap[tx.walletId];
+        tx.countsAsSpend = !w || w.mode === 'on_spend';
+      } else if (tx.kind === 'wallet_topup') {
+        const w = walletMap[tx.walletId];
+        tx.countsAsSpend = w && w.mode === 'on_purchase';
+      } else {
+        tx.countsAsSpend = false;
+      }
+    }
+
+    return list;
+  }
+
+  function daysBetween(d1, d2) {
+    const t1 = new Date(d1 + 'T00:00:00').getTime();
+    const t2 = new Date(d2 + 'T00:00:00').getTime();
+    return Math.round((t2 - t1) / 86400000);
+  }
+
+  // =========================================================================
+  // Analytics, Wallet Ledger & Actionable Recommendations
+  // =========================================================================
+  function computeAnalytics(transactions, wallets = DEFAULT_WALLETS) {
+    const active = transactions.filter(t => !t.duplicateOf);
+    const spends = active.filter(t => t.countsAsSpend);
+    const totalSpend = spends.reduce((s, t) => s + t.amount, 0);
+    const reimbursements = active.filter(t => t.kind === 'reimbursement');
+    const totalReimbursements = reimbursements.reduce((s, t) => s + t.amount, 0);
+    const netPersonalSpend = Math.max(totalSpend - totalReimbursements, 0);
+    const totalIncome = active.filter(t => t.kind === 'income').reduce((s, t) => s + t.amount, 0);
+    const totalExcludedCC = active.filter(t => t.kind === 'cc_bill' && t.drcr === 'DR').reduce((s, t) => s + t.amount, 0);
+    const totalExcludedTransfers = active.filter(t => t.kind === 'transfer' && t.drcr === 'DR').reduce((s, t) => s + t.amount, 0);
+    const totalRefunds = active.filter(t => t.kind === 'refund').reduce((s, t) => s + t.amount, 0);
+    const sub500Spends = spends.filter(t => t.amount < 500);
+    const sub500Total = sub500Spends.reduce((s, t) => s + t.amount, 0);
+
+    // Family & Splitwise Per-Person Ledger
+    const familyMap = {};
+    for (const t of active) {
+      if (t.category !== 'FAMILY & SPLITWISE' && t.kind !== 'reimbursement' && !t.familyMember) continue;
+      const person = t.familyMember || t.merchantKey || 'Other Family';
+      if (!familyMap[person]) familyMap[person] = { person, sent: 0, received: 0, sentCount: 0, recvCount: 0 };
+      if (t.drcr === 'DR') {
+        familyMap[person].sent += t.amount;
+        familyMap[person].sentCount += 1;
+      } else {
+        familyMap[person].received += t.amount;
+        familyMap[person].recvCount += 1;
+      }
+    }
+    const familyLedger = Object.values(familyMap)
+      .map(f => ({ ...f, net: f.sent - f.received }))
+      .sort((a, b) => (b.sent + b.received) - (a.sent + a.received));
+
+    // Axio raw spend comparison (what Axio thought you spent!)
+    const axioRawSpend = active
+      .filter(t => t.source === 'axio' && t.axioExpense === 'Yes' && t.drcr === 'DR')
+      .reduce((s, t) => s + t.amount, 0);
+
+    // By Category
+    const byCategoryMap = {};
+    for (const t of spends) {
+      const cat = t.category || 'UNCATEGORIZED';
+      byCategoryMap[cat] = (byCategoryMap[cat] || 0) + t.amount;
+    }
+    const byCategory = Object.entries(byCategoryMap)
+      .map(([category, amount]) => ({ category, amount, pct: totalSpend ? (amount / totalSpend) * 100 : 0 }))
+      .sort((a, b) => b.amount - a.amount);
+
+    // By Bank / Account
+    const byBankMap = {};
+    for (const t of spends) {
+      const b = t.bank || 'Other';
+      byBankMap[b] = (byBankMap[b] || 0) + t.amount;
+    }
+    const byBank = Object.entries(byBankMap)
+      .map(([bank, amount]) => ({ bank, amount, pct: totalSpend ? (amount / totalSpend) * 100 : 0 }))
+      .sort((a, b) => b.amount - a.amount);
+
+    // By Month
+    const byMonthMap = {};
+    for (const t of spends) {
+      const m = t.date.slice(0, 7);
+      byMonthMap[m] = (byMonthMap[m] || 0) + t.amount;
+    }
+    const byMonth = Object.entries(byMonthMap)
+      .map(([month, amount]) => ({ month, amount }))
+      .sort((a, b) => a.month.localeCompare(b.month));
+
+    // All Merchants (with avg ticket, banks used, last date)
+    const byMerchantMap = {};
+    for (const t of spends) {
+      const key = t.merchantKey || t.place;
+      if (!byMerchantMap[key]) {
+        byMerchantMap[key] = { merchant: key, amount: 0, count: 0, category: t.category, banks: new Set(), lastDate: t.date };
+      }
+      byMerchantMap[key].amount += t.amount;
+      byMerchantMap[key].count += 1;
+      byMerchantMap[key].banks.add(t.bank);
+      if (t.date > byMerchantMap[key].lastDate) byMerchantMap[key].lastDate = t.date;
+    }
+    const allMerchants = Object.values(byMerchantMap)
+      .map(m => ({
+        ...m,
+        banks: [...m.banks],
+        avg: m.count ? m.amount / m.count : 0,
+        pct: totalSpend ? (m.amount / totalSpend) * 100 : 0
+      }))
+      .sort((a, b) => b.amount - a.amount);
+    const topMerchants = allMerchants.slice(0, 8);
+    const mostFrequentMerchant = [...allMerchants].sort((a, b) => b.count - a.count || b.amount - a.amount)[0] || null;
+    const biggestTx = [...spends].sort((a, b) => b.amount - a.amount)[0] || null;
+
+    // Daily Spend Timeline
+    const byDayMap = {};
+    for (const t of spends) {
+      byDayMap[t.date] = (byDayMap[t.date] || 0) + t.amount;
+    }
+    const byDay = Object.entries(byDayMap)
+      .map(([date, amount]) => ({ date, amount }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    // Category -> Merchant & Bank Drilldown
+    const categoryDetails = {};
+    for (const t of spends) {
+      const cat = t.category || 'UNCATEGORIZED';
+      if (!categoryDetails[cat]) categoryDetails[cat] = { total: 0, count: 0, merchants: {}, banks: {} };
+      categoryDetails[cat].total += t.amount;
+      categoryDetails[cat].count += 1;
+      const mk = t.merchantKey || t.place;
+      if (!categoryDetails[cat].merchants[mk]) categoryDetails[cat].merchants[mk] = { merchant: mk, amount: 0, count: 0 };
+      categoryDetails[cat].merchants[mk].amount += t.amount;
+      categoryDetails[cat].merchants[mk].count += 1;
+      categoryDetails[cat].banks[t.bank] = (categoryDetails[cat].banks[t.bank] || 0) + t.amount;
+    }
+
+    // Bank -> Top Categories (where each card/bank is used most)
+    const bankCategoryMap = {};
+    for (const t of spends) {
+      const b = t.bank || 'Other';
+      if (!bankCategoryMap[b]) bankCategoryMap[b] = {};
+      bankCategoryMap[b][t.category] = (bankCategoryMap[b][t.category] || 0) + t.amount;
+    }
+    const bankTopCategories = Object.entries(bankCategoryMap).map(([bank, cats]) => {
+      const total = Object.values(cats).reduce((s, v) => s + v, 0);
+      const topCats = Object.entries(cats)
+        .map(([category, amount]) => ({ category, amount, pct: total ? (amount / total) * 100 : 0 }))
+        .sort((a, b) => b.amount - a.amount)
+        .slice(0, 3);
+      return { bank, total, topCats };
+    }).sort((a, b) => b.total - a.total);
+
+    // Wallet Ledger
+    const walletLedger = wallets.map(w => {
+      const topups = active.filter(t => t.kind === 'wallet_topup' && t.walletId === w.id);
+      const spendsFromWallet = active.filter(t => t.kind === 'wallet_spend' && t.walletId === w.id);
+      const loaded = topups.reduce((s, t) => s + t.amount, 0);
+      const spent = spendsFromWallet.reduce((s, t) => s + t.amount, 0);
+      const catBreakdown = {};
+      for (const sTx of spendsFromWallet) {
+        catBreakdown[sTx.category] = (catBreakdown[sTx.category] || 0) + sTx.amount;
+      }
+      return {
+        ...w,
+        loaded,
+        spent,
+        remaining: loaded - spent,
+        topupCount: topups.length,
+        spendCount: spendsFromWallet.length,
+        catBreakdown
+      };
+    });
+
+    // Actionable Recommendations
+    const recommendations = buildRecommendations({
+      active, spends, totalSpend, totalIncome, axioRawSpend, totalExcludedCC,
+      byCategory, topMerchants, sub500Spends, sub500Total, walletLedger
+    });
+
+    return {
+      totalSpend,
+      totalReimbursements,
+      netPersonalSpend,
+      totalIncome,
+      netSavings: totalIncome - netPersonalSpend,
+      axioRawSpend,
+      axioErrorDelta: axioRawSpend - totalSpend,
+      totalExcludedCC,
+      totalExcludedTransfers,
+      totalRefunds,
+      sub500Count: sub500Spends.length,
+      sub500Total,
+      spendCount: spends.length,
+      totalTxCount: active.length,
+      byCategory,
+      byBank,
+      byMonth,
+      byDay,
+      topMerchants,
+      allMerchants,
+      mostFrequentMerchant,
+      biggestTx,
+      categoryDetails,
+      bankTopCategories,
+      walletLedger,
+      familyLedger,
+      recommendations
+    };
+  }
+
+  function fmtINR(n) {
+    return '₹' + Math.round(n).toLocaleString('en-IN');
+  }
+
+  function buildRecommendations(ctx) {
+    const recs = [];
+
+    // 1. Axio misclassification catch
+    if (ctx.axioRawSpend > 0 && Math.abs(ctx.axioErrorDelta) >= 500) {
+      recs.push({
+        type: 'fix',
+        title: `Corrected ${fmtINR(Math.abs(ctx.axioErrorDelta))} in Axio misclassifications`,
+        detail: `Axio reported ${fmtINR(ctx.axioRawSpend)} as expenses, while your actual spend is ${fmtINR(ctx.totalSpend)} (after removing CC bill payments like PayZapp, self-transfers, and double-counted gift card top-ups).`
+      });
+    }
+
+    // 2. Duplicate alerts
+    const possibleDups = ctx.active.filter(t => t.flags.some(f => f.includes('Possible duplicate')));
+    if (possibleDups.length > 0) {
+      const dupMerchants = [...new Set(possibleDups.map(t => `${t.place} (${fmtINR(t.amount)} on ${t.date})`))];
+      recs.push({
+        type: 'warn',
+        title: `${possibleDups.length / 2 >= 1 ? Math.ceil(possibleDups.length / 2) : 1} possible duplicate entry detected`,
+        detail: `Check ${dupMerchants.slice(0, 2).join(', ')} — logged twice in the exact same minute. Mark one as Transfer/Excluded if it was a duplicate SMS.`
+      });
+    }
+
+    // 3. Uncategorized cleanup
+    const uncat = ctx.spends.filter(t => t.category === 'UNCATEGORIZED');
+    if (uncat.length > 0) {
+      const uncatAmt = uncat.reduce((s, t) => s + t.amount, 0);
+      recs.push({
+        type: 'action',
+        title: `${uncat.length} uncategorized spends (${fmtINR(uncatAmt)})`,
+        detail: `Click any UNCATEGORIZED row in Transactions and check "Remember merchant" so it never shows up uncategorized again.`
+      });
+    }
+
+    // 4. Sub-₹500 micro-spend habit
+    if (ctx.sub500Count >= 5) {
+      const pct = ctx.totalSpend ? Math.round((ctx.sub500Total / ctx.totalSpend) * 100) : 0;
+      recs.push({
+        type: 'insight',
+        title: `${ctx.sub500Count} small spends under ₹500 totaled ${fmtINR(ctx.sub500Total)} (${pct}%)`,
+        detail: `Since banks only email alerts below ₹500 now, running Gmail Sync weekly keeps these micro-spends visible and prevents blind spots.`
+      });
+    }
+
+    // 5. Online Food delivery & Dining Out insights
+    const onlineFood = ctx.byCategory.find(c => c.category === 'ONLINE FOOD');
+    if (onlineFood && ctx.totalSpend > 0 && onlineFood.pct >= 8) {
+      const ofTx = ctx.spends.filter(t => t.category === 'ONLINE FOOD');
+      const avgOrder = ofTx.length ? onlineFood.amount / ofTx.length : 0;
+      recs.push({
+        type: 'save',
+        title: `Online Food delivery is ${Math.round(onlineFood.pct)}% of spend (${fmtINR(onlineFood.amount)} across ${ofTx.length} orders)`,
+        detail: `Average Swiggy/Zomato order is ${fmtINR(avgOrder)}. Trimming 3–4 delivery orders/month saves ~${fmtINR(avgOrder * 3.5)}/month.`
+      });
+    }
+    const dining = ctx.byCategory.find(c => c.category === 'RESTAURANTS & DINING');
+    if (dining && ctx.totalSpend > 0 && dining.pct >= 10) {
+      const dTx = ctx.spends.filter(t => t.category === 'RESTAURANTS & DINING');
+      recs.push({
+        type: 'insight',
+        title: `Restaurants & Dining is ${Math.round(dining.pct)}% of spend (${fmtINR(dining.amount)} across ${dTx.length} visits)`,
+        detail: `Tracked separately from online food delivery and groceries so you can see true eating-out habits.`
+      });
+    }
+
+    // 6. Wallet / Gift card balance check
+    for (const w of ctx.walletLedger) {
+      if (w.loaded > 0 && w.remaining > 500) {
+        recs.push({
+          type: 'insight',
+          title: `${w.name} has ${fmtINR(w.remaining)} unspent voucher balance`,
+          detail: `Loaded ${fmtINR(w.loaded)} via gift cards and spent ${fmtINR(w.spent)} so far. Great for CC reward points — just make sure you use it before buying more vouchers.`
+        });
+      }
+    }
+
+    // 7. Concentration in top category
+    if (ctx.byCategory.length > 0 && ctx.byCategory[0].pct >= 35) {
+      const top = ctx.byCategory[0];
+      recs.push({
+        type: 'insight',
+        title: `${top.category} accounts for ${Math.round(top.pct)}% of total spend (${fmtINR(top.amount)})`,
+        detail: `Top merchant overall: ${ctx.topMerchants[0]?.merchant || '-'} (${fmtINR(ctx.topMerchants[0]?.amount || 0)}).`
+      });
+    }
+
+    return recs;
+  }
+
+  return {
+    DEFAULT_CATEGORIES,
+    DEFAULT_WALLETS,
+    DEFAULT_RULES,
+    normalizeCategory,
+    normalizeMerchantKey,
+    parseAxioCSV,
+    parseBankEmail,
+    classifyAll,
+    computeAnalytics,
+    fmtINR
+  };
+})();

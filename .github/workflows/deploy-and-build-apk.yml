@@ -1,0 +1,103 @@
+name: Deploy PWA & Build Android APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: spendlens-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-pwa:
+    name: Deploy PWA to GitHub Pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Stage static PWA files
+        run: |
+          mkdir -p _site
+          cp index.html styles.css engine.js app.js manifest.json sw.js icon-192.png icon-512.png _site/
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  build-apk:
+    name: Build Sideloadable Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Stage web assets into www/
+        run: |
+          mkdir -p www
+          cp index.html styles.css engine.js app.js manifest.json sw.js icon-192.png icon-512.png www/
+
+      - name: Install Capacitor & create Android project
+        run: |
+          npm install
+          npx cap add android
+          npx cap sync android
+
+      - name: Apply SpendLens app icon to Android mipmaps
+        run: |
+          for dir in android/app/src/main/res/mipmap-*; do
+            if [ -f "$dir/ic_launcher.png" ]; then
+              cp icon-192.png "$dir/ic_launcher.png"
+              cp icon-192.png "$dir/ic_launcher_round.png"
+              cp icon-192.png "$dir/ic_launcher_foreground.png"
+            fi
+          done
+
+      - name: Build Debug APK (sideloadable, no Play Store needed)
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../SpendLens.apk
+
+      - name: Upload SpendLens.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpendLens-Android-APK
+          path: SpendLens.apk
+
+      - name: Publish SpendLens.apk to latest GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: SpendLens Android APK (Latest)
+          body: |
+            Download **SpendLens.apk** below to sideload on Android (no Play Store needed), or install the PWA directly from GitHub Pages.
+          files: SpendLens.apk
+          make_latest: true
