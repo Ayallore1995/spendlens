@@ -738,12 +738,14 @@ function renderOverview(scoped, a) {
     .sort((x, y) => y.timestamp.localeCompare(x.timestamp))
     .slice(0, 5);
 
-  document.getElementById('recentTxList').innerHTML = recent5.map(t => `
-    <div class="mini-tx" onclick="openEditModal('${t.id}')">
+  document.getElementById('recentTxList').innerHTML = recent5.map(t => {
+    const cColor = getCategoryColor(t.category);
+    return `
+    <div class="mini-tx" style="border-left:3.5px solid ${cColor};padding-left:10px;" onclick="openEditModal('${t.id}')">
       <div class="mini-tx-left">
         <div class="mini-tx-name">${escapeHtml(t.place)}</div>
         <div class="mini-tx-meta">
-          <span class="mini-tx-cat" style="color:${getCategoryColor(t.category)};">${escapeHtml(t.category)}</span>
+          <span class="mini-tx-cat" style="background:${cColor}1f;color:${cColor};padding:1px 6px;border-radius:999px;">${escapeHtml(t.category)}</span>
           <span>•</span>
           <span>${t.date.slice(5)} ${escapeHtml(t.timeDisplay)}</span>
         </div>
@@ -752,7 +754,8 @@ function renderOverview(scoped, a) {
         ${t.drcr === 'CR' ? '+' : ''}${fmt(t.amount)}
       </div>
     </div>
-  `).join('') || '<p style="color:var(--muted);font-size:12.5px;">No transactions in this period.</p>';
+  `;
+  }).join('') || '<p style="color:var(--muted);font-size:12.5px;">No transactions in this period.</p>';
 
   // Populate Insights Modal (1-tap away!)
   const topCat = a.byCategory[0];
@@ -1137,9 +1140,10 @@ function renderTransactions(scoped) {
       : '';
     const subNote = t.kindReason || t.note || '';
     const amtFormatted = `${t.drcr === 'CR' ? '+' : ''}${SpendEngine.fmtINR(t.amount)}`;
+    const cColor = getCategoryColor(t.category);
     return `
-      <tr class="${t.countsAsSpend ? '' : 'excluded-row'} tx-row" onclick="if(document.body.classList.contains('mobile-view')) openEditModal('${t.id}')">
-        <td class="desk-only" style="white-space:nowrap;">
+      <tr class="${t.countsAsSpend ? '' : 'excluded-row'} tx-row" style="border-left:4px solid ${cColor};" onclick="if(document.body.classList.contains('mobile-view')) openEditModal('${t.id}')">
+        <td class="desk-only" style="white-space:nowrap;border-left:3.5px solid ${cColor};">
           <div>${t.date}</div>
           <div style="font-size:11px;color:var(--muted);">${escapeHtml(t.timeDisplay)}</div>
         </td>
