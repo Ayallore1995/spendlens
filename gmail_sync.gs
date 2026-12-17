@@ -6,7 +6,10 @@
  *   - syncRecentEmails() -> Fast 7-day sync (attach this to a Daily or Hourly Trigger!)
  */
 
-function buildQuery(daysBack) {
+function buildQuery(daysBack, afterDate, beforeDate) {
+  const dateFilter = (afterDate || beforeDate)
+    ? [afterDate ? `after:${afterDate}` : '', beforeDate ? `before:${beforeDate}` : ''].filter(Boolean).join(' ')
+    : `newer_than:${daysBack}d`;
   return [
     '(',
     '  (from:(bank.in OR hdfcbank OR icicibank OR sbi OR sbicard OR axisbank OR dcbbank OR bankofbaroda OR bobfinancial OR bobcard OR aubank OR hsbc OR amazonpay)',
@@ -16,7 +19,7 @@ function buildQuery(daysBack) {
     '  OR',
     '  (from:(swiggy.in OR instamart.in OR zomato.com) (order OR instamart OR delivered OR invoice OR summary OR "Swiggy Money") -subject:(offer OR off OR coupon OR win))',
     ')',
-    `newer_than:${daysBack}d`
+    dateFilter
   ].join(' ');
 }
 
@@ -155,9 +158,11 @@ function syncRecentEmails() {
 // =========================================================================
 const SYNC_TOKEN = 'CHANGE_ME_TO_YOUR_SECRET';
 
-function fetchEmailsArray(daysBack, maxEmails) {
-  const query = buildQuery(daysBack);
-  const res = Gmail.Users.Messages.list('me', { q: query, maxResults: maxEmails });
+function fetchEmailsPage({ daysBack = 14, afterDate = '', beforeDate = '', pageToken = '', maxEmails = 75 }) {
+  const query = buildQuery(daysBack, afterDate, beforeDate);
+  const opts = { q: query, maxResults: maxEmails };
+  if (pageToken) opts.pageToken = pageToken;
+  const res = Gmail.Users.Messages.list('me', opts);
   const msgs = res.messages || [];
   const items = [];
   for (let i = 0; i < msgs.length; i++) {
@@ -167,24 +172,28 @@ function fetchEmailsArray(daysBack, maxEmails) {
     const subject = hdrs.subject || '';
     const from = hdrs.from || '';
     const date = hdrs.date ? new Date(hdrs.date).toISOString() : new Date(Number(full.internalDate)).toISOString();
-    const isSwiggyOrder = /(swiggy\.in|instamart\.in)/i.test(from) && /order/i.test(subject);
+    const isSwiggyOrder = /(swiggy\.in|instamart\.in|zomato\.com)/i.test(from) && /order/i.test(subject);
     const body = (extractBody(full.payload) || full.snippet || '').slice(0, isSwiggyOrder ? 8000 : 2500);
     if (isSwiggyOrder || /(?:INR|Rs\.?|₹)\s*[0-9]/i.test(subject + ' ' + body)) {
       items.push({ subject, from, date, body });
     }
     Utilities.sleep(100);
   }
-  return items;
+  return { items, nextPageToken: res.nextPageToken || '' };
 }
 
 function doGet(e) {
-  const token = (e && e.parameter && e.parameter.token) || '';
+  const params = (e && e.parameter) || {};
+  const token = params.token || '';
   if (!SYNC_TOKEN || SYNC_TOKEN === 'CHANGE_ME_TO_YOUR_SECRET' || token !== SYNC_TOKEN) {
     return ContentService.createTextOutput(JSON.stringify({ error: 'Unauthorized: invalid token' }))
       .setMimeType(ContentService.MimeType.JSON);
   }
-  const days = Math.min(Math.max(parseInt((e.parameter && e.parameter.days) || '14', 10) || 14, 1), 60);
-  const items = fetchEmailsArray(days, 100);
-  return ContentService.createTextOutput(JSON.stringify({ ok: true, count: items.length, items }))
+  const daysBack = Math.min(Math.max(parseInt(params.days || '14', 10) || 14, 1), 1200);
+  const afterDate = params.after || '';
+  const beforeDate = params.before || '';
+  const pageToken = params.pageToken || '';
+  const { items, nextPageToken } = fetchEmailsPage({ daysBack, afterDate, beforeDate, pageToken, maxEmails: 75 });
+  return ContentService.createTextOutput(JSON.stringify({ ok: true, count: items.length, nextPageToken, items }))
     .setMimeType(ContentService.MimeType.JSON);
 }

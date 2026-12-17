@@ -95,6 +95,12 @@ function populateSyncConfigUI() {
   }
 }
 
+let syncAbortFlag = false;
+
+function formatGmailDate(d) {
+  return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+}
+
 async function runLiveGmailSync(silent = false) {
   const { url, token, days } = state.syncConfig;
   if (!url || !token) {
@@ -103,39 +109,111 @@ async function runLiveGmailSync(silent = false) {
     return;
   }
   const btn = document.getElementById('syncGmailBtn');
+  const stopBtn = document.getElementById('stopSyncBtn');
+  const progBox = document.getElementById('syncProgressBox');
+  const progText = document.getElementById('syncProgressText');
+  const progPct = document.getElementById('syncProgressPct');
+  const progBar = document.getElementById('syncProgressBar');
+
   const origText = btn.textContent;
+  const totalDays = silent ? Math.min(days || 14, 14) : (days || 14);
+  syncAbortFlag = false;
   btn.textContent = '⏳ Syncing...';
   btn.disabled = true;
+  if (stopBtn) stopBtn.style.display = totalDays > 35 ? 'inline-block' : 'none';
+  if (progBox && !silent) progBox.style.display = 'block';
+
+  // Build 45-day date chunks (newest -> oldest) for long multi-year backfills
+  const chunks = [];
+  const now = new Date();
+  if (totalDays <= 35) {
+    chunks.push({ label: `Last ${totalDays} days`, params: { days: totalDays } });
+  } else {
+    const CHUNK_DAYS = 45;
+    let cursorEnd = new Date(now.getTime() + 86400000); // tomorrow (exclusive)
+    let remaining = totalDays;
+    while (remaining > 0) {
+      const span = Math.min(CHUNK_DAYS, remaining);
+      const cursorStart = new Date(cursorEnd.getTime() - span * 86400000);
+      chunks.push({
+        label: `${formatGmailDate(cursorStart)} → ${formatGmailDate(cursorEnd)}`,
+        params: { after: formatGmailDate(cursorStart), before: formatGmailDate(cursorEnd) }
+      });
+      cursorEnd = cursorStart;
+      remaining -= span;
+    }
+  }
+
+  let totalAdded = 0;
+  let totalSkipped = 0;
+  let totalIgnored = 0;
 
   try {
-    const sep = url.includes('?') ? '&' : '?';
-    const fullUrl = `${url.trim()}${sep}token=${encodeURIComponent(token.trim())}&days=${encodeURIComponent(days || 14)}`;
-    const resp = await fetch(fullUrl);
-    const data = await resp.json();
-    if (data.error) throw new Error(data.error);
+    for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+      if (syncAbortFlag) break;
+      const chunk = chunks[cIdx];
+      let pageToken = '';
+      let pageNum = 0;
 
-    const items = Array.isArray(data.items) ? data.items : [];
-    let ignored = 0;
-    const parsed = [];
-    for (const item of items) {
-      const p = SpendEngine.parseBankEmail(item);
-      if (p) parsed.push(p);
-      else ignored++;
+      do {
+        if (syncAbortFlag) break;
+        pageNum++;
+        const pct = Math.round(((cIdx + 0.5) / chunks.length) * 100);
+        if (progText) progText.textContent = `Chunk ${cIdx + 1}/${chunks.length} (${chunk.label}${pageNum > 1 ? `, p${pageNum}` : ''}) • +${totalAdded} new so far`;
+        if (progPct) progPct.textContent = `${pct}%`;
+        if (progBar) progBar.style.width = `${pct}%`;
+        btn.textContent = chunks.length > 1 ? `⏳ ${cIdx + 1}/${chunks.length}` : '⏳ Syncing...';
+
+        const q = new URLSearchParams({ token: token.trim(), ...chunk.params });
+        if (pageToken) q.set('pageToken', pageToken);
+        const sep = url.includes('?') ? '&' : '?';
+        const resp = await fetch(`${url.trim()}${sep}${q.toString()}`);
+        const data = await resp.json();
+        if (data.error) throw new Error(data.error);
+
+        const items = Array.isArray(data.items) ? data.items : [];
+        const parsed = [];
+        for (const item of items) {
+          const p = SpendEngine.parseBankEmail(item);
+          if (p) parsed.push(p);
+          else totalIgnored++;
+        }
+        const res = mergeRawTransactions(parsed);
+        totalAdded += res.added;
+        totalSkipped += res.skipped;
+
+        // Save progress after every page/chunk so nothing is lost if paused!
+        state.syncConfig.lastSyncedAt = new Date().toISOString();
+        saveState();
+        if (res.added > 0) reclassifyAndRender();
+
+        pageToken = data.nextPageToken || '';
+        // Brief pause between chunks to stay well inside Gmail API per-minute quota
+        if (pageToken || cIdx < chunks.length - 1) {
+          await new Promise(r => setTimeout(r, 1200));
+        }
+      } while (pageToken && pageNum < 10);
     }
-    const res = mergeRawTransactions(parsed);
-    state.syncConfig.lastSyncedAt = new Date().toISOString();
-    saveState();
+
+    if (progPct) progPct.textContent = syncAbortFlag ? 'Stopped' : '100%';
+    if (progBar) progBar.style.width = syncAbortFlag ? progBar.style.width : '100%';
+    if (progText) progText.textContent = syncAbortFlag
+      ? `Stopped early • Saved +${totalAdded} new transactions`
+      : `Complete! +${totalAdded} new • ${totalSkipped} already in app`;
+
     populateSyncConfigUI();
     reclassifyAndRender();
 
-    if (!silent || res.added > 0) {
-      showToast(`Gmail Synced! +${res.added} new • ${res.skipped} already in app${ignored ? ` • ${ignored} ignored` : ''}`);
+    if (!silent || totalAdded > 0) {
+      showToast(`${syncAbortFlag ? 'Sync stopped' : 'Gmail Synced'}! +${totalAdded} new • ${totalSkipped} already in app${totalIgnored ? ` • ${totalIgnored} ignored` : ''}`);
     }
   } catch (err) {
     showToast(`Sync failed: ${err.message}`);
+    if (progText) progText.textContent = `Error: ${err.message} (saved +${totalAdded} new before error)`;
   } finally {
     btn.textContent = origText;
     btn.disabled = false;
+    if (stopBtn) stopBtn.style.display = 'none';
   }
 }
 
@@ -938,6 +1016,10 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   document.getElementById('syncGmailBtn').addEventListener('click', () => runLiveGmailSync(false));
+  document.getElementById('stopSyncBtn').addEventListener('click', () => {
+    syncAbortFlag = true;
+    showToast('Stopping after current chunk…');
+  });
   document.getElementById('saveAndSyncBtn').addEventListener('click', () => {
     state.syncConfig.url = document.getElementById('syncUrlInput').value.trim();
     state.syncConfig.token = document.getElementById('syncTokenInput').value.trim();
