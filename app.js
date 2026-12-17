@@ -1558,7 +1558,14 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.target.id === 'periodModal') document.getElementById('periodModal').classList.remove('open');
   });
   document.querySelectorAll('#periodPresets .preset-btn').forEach(b => {
-    b.addEventListener('click', () => setPeriodValue(b.dataset.val));
+    b.addEventListener('click', () => {
+      if (b.dataset.val === 'THIS_MONTH') {
+        const now = new Date();
+        setPeriodValue(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
+      } else {
+        setPeriodValue(b.dataset.val);
+      }
+    });
   });
   document.getElementById('applyCustomRangeBtn').addEventListener('click', () => {
     document.getElementById('dateFrom').value = document.getElementById('sheetDateFrom').value;

@@ -454,18 +454,20 @@
     </section>
   </div>
 
-  <!-- PERIOD PICKER SHEET (Replaces clunky Android radio dropdown) -->
-  <div class="modal-backdrop" id="periodModal">
+  <!-- PERIOD PICKER BOTTOM SHEET -->
+  <div class="modal-backdrop sheet-backdrop" id="periodModal">
     <div class="modal period-sheet">
+      <div class="sheet-handle"></div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <h3 style="margin:0;">Select Period</h3>
         <button class="btn btn-sm" id="periodCloseBtn">✕</button>
       </div>
 
       <div class="period-presets" id="periodPresets">
+        <button class="preset-btn" data-val="THIS_MONTH">This Month</button>
         <button class="preset-btn" data-val="LAST_7D">Last 7 Days</button>
         <button class="preset-btn" data-val="LAST_30D">Last 30 Days</button>
-        <button class="preset-btn" data-val="LAST_90D">Last 3 Months</button>
+        <button class="preset-btn" data-val="LAST_90D">Last 3 Mo</button>
         <button class="preset-btn" data-val="THIS_FY">This FY</button>
         <button class="preset-btn" data-val="ALL">All Time</button>
       </div>
@@ -473,14 +475,18 @@
       <div class="year-tabs" id="periodYearTabs"></div>
       <div class="month-grid" id="periodMonthGrid"></div>
 
-      <div class="custom-range-box">
-        <div style="font-size:11.5px;color:var(--muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:0.04em;">Custom Range</div>
-        <div class="custom-range-grid">
-          <input type="date" class="input" id="sheetDateFrom" aria-label="From date" />
-          <input type="date" class="input" id="sheetDateTo" aria-label="To date" />
-          <button class="btn btn-primary" id="applyCustomRangeBtn" style="grid-column:1 / -1;">Apply Custom Range</button>
+      <details class="custom-range-box">
+        <summary style="font-size:12.5px;font-weight:600;color:var(--muted);cursor:pointer;padding:4px 0;">📅 Custom Date Range…</summary>
+        <div class="custom-range-stack">
+          <label style="font-size:11.5px;color:var(--muted);">From
+            <input type="date" class="input" id="sheetDateFrom" style="width:100%;margin-top:3px;" />
+          </label>
+          <label style="font-size:11.5px;color:var(--muted);">To
+            <input type="date" class="input" id="sheetDateTo" style="width:100%;margin-top:3px;" />
+          </label>
+          <button class="btn btn-primary" id="applyCustomRangeBtn" style="width:100%;">Apply Custom Range</button>
         </div>
-      </div>
+      </details>
     </div>
   </div>
 

@@ -604,22 +604,46 @@ tr.excluded-row td { opacity: 0.62; }
   line-height: 1;
 }
 
-/* Period Picker Sheet (Year Tabs + 3x4 Month Grid) */
-.period-sheet { max-width: 400px; }
+/* Period Picker Bottom Sheet (Year Tabs + 4x3 Month Grid) */
+.sheet-handle {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  margin: -4px auto 12px;
+}
+.period-sheet { max-width: 420px; }
+body.mobile-view .sheet-backdrop {
+  padding: 0;
+  align-items: end;
+  justify-items: stretch;
+}
+body.mobile-view .period-sheet {
+  max-width: 100%;
+  width: 100%;
+  border-radius: 18px 18px 0 0;
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+  padding: 14px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+}
 .period-presets {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
   margin-bottom: 14px;
 }
 .preset-btn {
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 8px 6px;
+  border-radius: 9px;
+  padding: 9px 4px;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .preset-btn.active {
   background: var(--accent-soft);
@@ -637,11 +661,12 @@ tr.excluded-row td { opacity: 0.62; }
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 999px;
-  padding: 5px 14px;
+  padding: 6px 14px;
   font-size: 12.5px;
   font-weight: 700;
   color: var(--muted);
   cursor: pointer;
+  flex-shrink: 0;
 }
 .year-tab.active {
   background: var(--accent);
@@ -650,15 +675,15 @@ tr.excluded-row td { opacity: 0.62; }
 }
 .month-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 7px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 .month-cell {
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 9px;
-  padding: 10px 4px;
+  padding: 11px 4px;
   font-size: 13px;
   font-weight: 600;
   text-align: center;
@@ -674,18 +699,13 @@ tr.excluded-row td { opacity: 0.62; }
 }
 .custom-range-box {
   border-top: 1px solid var(--border);
-  padding-top: 12px;
+  padding-top: 10px;
 }
-.custom-range-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+.custom-range-stack {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
-}
-.custom-range-grid input[type="date"] {
-  width: 100%;
-  min-width: 0;
-  font-size: 13px;
-  padding: 7px 6px;
+  margin-top: 8px;
 }
 
 .tx-search-row {
