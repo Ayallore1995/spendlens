@@ -19,13 +19,17 @@
         <div class="brand-logo">₹</div>
         <div>
           <h1>SpendLens</h1>
-          <span>100% Local • Axio CSV + Gmail Sub-₹500 + Wallet Ledger</span>
+          <span>Local Spend, Wallet & Splitwise Tracker</span>
         </div>
       </div>
       <div class="topbar-controls">
-        <select id="monthFilter" title="Filter by Period">
-          <option value="ALL">All Time</option>
-        </select>
+        <div class="month-stepper">
+          <button class="btn btn-icon" id="prevMonthBtn" title="Previous Month">◀</button>
+          <select id="monthFilter" title="Filter by Period">
+            <option value="ALL">All Time</option>
+          </select>
+          <button class="btn btn-icon" id="nextMonthBtn" title="Next Month">▶</button>
+        </div>
         <div id="customDateWrap" style="display:none;align-items:center;gap:6px;">
           <input type="date" class="input" id="dateFrom" title="From Date" />
           <span style="font-size:12px;color:var(--muted);">to</span>
@@ -177,8 +181,17 @@
 
     <!-- TRANSACTIONS TAB -->
     <section class="tab-panel" id="tab-transactions">
-      <div class="filter-bar">
-        <input type="text" class="input" id="searchInput" placeholder="Search merchant, account, note..." style="min-width:220px;flex:1;" />
+      <div class="tx-search-row">
+        <input type="text" class="input" id="searchInput" placeholder="Search merchant, account, note..." style="flex:1;min-width:160px;" />
+        <button class="btn" id="toggleFiltersBtn" type="button">⚙️ Filters</button>
+      </div>
+      <div class="quick-chips" id="quickChips">
+        <button class="chip active" data-chip="ALL">All</button>
+        <button class="chip" data-chip="SPEND">Real Spends</button>
+        <button class="chip" data-chip="UNDER_500">Under ₹500</button>
+        <button class="chip" data-chip="EXCLUDED">Excluded</button>
+      </div>
+      <div class="filter-bar" id="txFilterDrawer">
         <select id="kindFilter">
           <option value="ALL">All Types</option>
           <option value="SPEND">Real Spends Only</option>
@@ -267,6 +280,10 @@
 
     <!-- RULES & MEMORY TAB -->
     <section class="tab-panel" id="tab-rules">
+      <div class="setup-subnav">
+        <button class="subnav-btn" onclick="switchTab('import')">Sync & Import</button>
+        <button class="subnav-btn active" onclick="switchTab('rules')">Rules & Memory</button>
+      </div>
       <div class="grid-2">
         <div class="card">
           <div class="section-title">
@@ -311,6 +328,10 @@
 
     <!-- IMPORT & GMAIL SYNC TAB -->
     <section class="tab-panel" id="tab-import">
+      <div class="setup-subnav">
+        <button class="subnav-btn active" onclick="switchTab('import')">Sync & Import</button>
+        <button class="subnav-btn" onclick="switchTab('rules')">Rules & Memory</button>
+      </div>
       <div class="grid-2">
         <div class="card">
           <div class="section-title"><span>1. Import Axio CSV or Gmail Sync JSON</span></div>
@@ -486,6 +507,25 @@
   </div>
 
   <div class="toast" id="toast"></div>
+
+  <!-- FIXED MOBILE BOTTOM NAV BAR -->
+  <nav class="bottom-nav" id="bottomNav" aria-label="Main Navigation">
+    <button class="bnav-btn active" data-tab="overview">
+      <span class="bnav-ico">📊</span><span>Home</span>
+    </button>
+    <button class="bnav-btn" data-tab="breakdown">
+      <span class="bnav-ico">🍩</span><span>Breakdown</span>
+    </button>
+    <button class="bnav-btn" data-tab="transactions">
+      <span class="bnav-ico">🧾</span><span>Spends</span>
+    </button>
+    <button class="bnav-btn" data-tab="wallets">
+      <span class="bnav-ico">💳</span><span>Wallets</span>
+    </button>
+    <button class="bnav-btn" data-tab="import" data-group="setup">
+      <span class="bnav-ico">⚙️</span><span>Setup</span>
+    </button>
+  </nav>
 
   <script src="engine.js"></script>
   <script src="app.js"></script>

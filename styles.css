@@ -462,13 +462,117 @@ tr.excluded-row td { opacity: 0.62; }
   margin-top: 4px;
 }
 
+/* Month Stepper, Quick Chips, Collapsible Filter Drawer & Mobile Bottom Nav */
+.month-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.btn-icon {
+  padding: 7px 9px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.tx-search-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+#toggleFiltersBtn { display: none; }
+
+.quick-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.chip {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.setup-subnav {
+  display: none;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px;
+  margin-bottom: 14px;
+}
+.subnav-btn {
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  padding: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}
+.subnav-btn.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.bottom-nav { display: none; }
+
 /* ==========================================================================
    Mobile Mode (auto on <768px, or forced via body.mobile-view toggle)
    ========================================================================== */
 body.mobile-view .app-shell {
-  padding: 12px 12px 72px;
+  padding: 12px 12px 86px;
   max-width: 560px;
 }
+
+/* Hide cluttered top tab row on mobile — use clean fixed bottom nav instead */
+body.mobile-view nav.tabs { display: none; }
+body.mobile-view .setup-subnav { display: grid; }
+body.mobile-view #quickImportBtn { display: none; }
+
+body.mobile-view .bottom-nav {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(23, 26, 35, 0.96);
+  backdrop-filter: blur(12px);
+  border-top: 1px solid var(--border);
+  padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+  z-index: 40;
+}
+.bnav-btn {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 4px 2px;
+  cursor: pointer;
+}
+.bnav-ico { font-size: 18px; line-height: 1.1; }
+.bnav-btn.active { color: var(--accent); }
+
+body.mobile-view .toast { bottom: 74px; right: 12px; left: 12px; text-align: center; }
 
 body.mobile-view header.topbar {
   gap: 10px;
@@ -483,18 +587,22 @@ body.mobile-view .topbar-controls {
   grid-template-columns: 1fr auto auto;
   gap: 6px;
 }
-body.mobile-view .topbar-controls #monthFilter { width: 100%; min-width: 0; }
+body.mobile-view .month-stepper { width: 100%; }
+body.mobile-view .topbar-controls #monthFilter { width: 100%; min-width: 0; flex: 1; }
 body.mobile-view .topbar-controls #customDateWrap { grid-column: 1 / -1; }
 body.mobile-view .topbar-controls .btn { padding: 8px 10px; font-size: 12.5px; white-space: nowrap; }
 
-body.mobile-view nav.tabs {
-  gap: 4px;
-  margin-bottom: 14px;
-  -webkit-overflow-scrolling: touch;
-}
-body.mobile-view .tab-btn {
-  padding: 9px 12px;
-  font-size: 13px;
+body.mobile-view #toggleFiltersBtn { display: inline-block; }
+body.mobile-view #txFilterDrawer { display: none; }
+body.mobile-view #txFilterDrawer.open {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  margin-bottom: 12px;
 }
 
 body.mobile-view .kpi-grid {
@@ -516,16 +624,6 @@ body.mobile-view .hl-main { font-size: 13.5px; }
 body.mobile-view .grid-2 { grid-template-columns: 1fr; gap: 12px; }
 body.mobile-view .card { padding: 13px; }
 
-body.mobile-view .filter-bar {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 7px;
-}
-body.mobile-view .filter-bar #searchInput {
-  grid-column: 1 / -1;
-  min-width: 0;
-  width: 100%;
-}
 body.mobile-view .filter-bar select,
 body.mobile-view .filter-bar button { width: 100%; padding: 9px 10px; font-size: 13px; }
 

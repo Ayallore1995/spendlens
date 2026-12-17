@@ -263,7 +263,23 @@ function showToast(msg) {
 
 function switchTab(tabName) {
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
+  document.querySelectorAll('.bnav-btn').forEach(b => {
+    const isSetup = (tabName === 'import' || tabName === 'rules') && b.dataset.group === 'setup';
+    b.classList.toggle('active', b.dataset.tab === tabName || isSetup);
+  });
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === `tab-${tabName}`));
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+function stepMonth(delta) {
+  const sel = document.getElementById('monthFilter');
+  const months = [...new Set(state.transactions.map(t => t.date.slice(0, 7)))].sort(); // oldest -> newest
+  if (!months.length) return;
+  let idx = months.indexOf(sel.value);
+  if (idx === -1) idx = months.length - 1;
+  const nextIdx = Math.min(Math.max(idx + delta, 0), months.length - 1);
+  sel.value = months[nextIdx];
+  renderAll();
 }
 
 function getScopedTransactions() {
@@ -1068,8 +1084,25 @@ function initViewMode() {
 // =========================================================================
 document.addEventListener('DOMContentLoaded', () => {
   initViewMode();
-  document.querySelectorAll('.tab-btn').forEach(btn => {
+  document.querySelectorAll('.tab-btn, .bnav-btn').forEach(btn => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+  document.getElementById('prevMonthBtn').addEventListener('click', () => stepMonth(-1));
+  document.getElementById('nextMonthBtn').addEventListener('click', () => stepMonth(1));
+
+  // Collapsible filter drawer & quick chips on Transactions
+  document.getElementById('toggleFiltersBtn').addEventListener('click', () => {
+    document.getElementById('txFilterDrawer').classList.toggle('open');
+  });
+  document.querySelectorAll('#quickChips .chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      document.querySelectorAll('#quickChips .chip').forEach(c => c.classList.remove('active'));
+      chip.classList.add('active');
+      const mode = chip.dataset.chip;
+      document.getElementById('kindFilter').value = mode === 'UNDER_500' ? 'SPEND' : mode;
+      document.getElementById('amountFilter').value = mode === 'UNDER_500' ? 'UNDER_500' : 'ALL';
+      renderTransactions(getScopedTransactions());
+    });
   });
 
   document.getElementById('syncGmailBtn').addEventListener('click', () => runLiveGmailSync(false));
