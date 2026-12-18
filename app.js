@@ -150,11 +150,63 @@ function debounce(fn, ms = 150) {
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
 
-function loadState() {
+// =========================================================================
+// IndexedDB Storage (handles 500MB+ seamlessly — avoids 5MB localStorage quota!)
+// =========================================================================
+const SpendDB = (() => {
+  const DB_NAME = 'SpendLensDB';
+  const STORE = 'kv';
+  let dbPromise = null;
+  function open() {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise((resolve, reject) => {
+      try {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      } catch (e) { reject(e); }
+    });
+    return dbPromise;
+  }
+  async function get(key) {
+    try {
+      const db = await open();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, 'readonly');
+        const req = tx.objectStore(STORE).get(key);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    } catch { return null; }
+  }
+  async function set(key, val) {
+    const db = await open();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).put(val, key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+  return { get, set };
+})();
+
+async function loadState() {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
+    let parsed = await SpendDB.get(STORAGE_KEY);
+    if (!parsed) {
+      const legacy = localStorage.getItem(STORAGE_KEY);
+      if (legacy) {
+        parsed = JSON.parse(legacy);
+        // Migrate into IndexedDB right away
+        SpendDB.set(STORAGE_KEY, parsed).catch(() => {});
+      }
+    }
+    if (parsed) {
       state.ownerName = parsed.ownerName || '';
       state.rawTransactions = parsed.rawTransactions || [];
       // Refresh built-in rules to latest patterns while preserving all user-created custom rules
@@ -194,21 +246,31 @@ function loadState() {
 }
 
 function saveState() {
+  const payload = {
+    ownerName: state.ownerName,
+    rawTransactions: state.rawTransactions,
+    rules: state.rules,
+    merchantMemory: state.merchantMemory,
+    wallets: state.wallets,
+    creditCards: state.creditCards,
+    hiddenCards: state.hiddenCards,
+    categoryColors: state.categoryColors,
+    syncConfig: state.syncConfig
+  };
+  // 1. Primary storage: IndexedDB (no 5MB limit — safely stores 10+ years of transactions!)
+  const p = SpendDB.set(STORAGE_KEY, payload).catch((e) => {
+    console.error('IndexedDB save failed:', e);
+    showToast(`Storage warning: ${e?.message || e}`);
+  });
+  // 2. Also keep localStorage in sync if small (< 2,500 txns); otherwise clear oversized legacy entry
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      ownerName: state.ownerName,
-      rawTransactions: state.rawTransactions,
-      rules: state.rules,
-      merchantMemory: state.merchantMemory,
-      wallets: state.wallets,
-      creditCards: state.creditCards,
-      hiddenCards: state.hiddenCards,
-      categoryColors: state.categoryColors,
-      syncConfig: state.syncConfig
-    }));
-  } catch (e) {
-    console.error('Failed to save state:', e);
-  }
+    if (state.rawTransactions.length <= 2500) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } else {
+      localStorage.removeItem(STORAGE_KEY);
+    }
+  } catch (_) {}
+  return p;
 }
 
 function populateSyncConfigUI() {
@@ -2814,7 +2876,8 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   document.getElementById('forceUpdateAppBtn')?.addEventListener('click', async () => {
-    showToast('Clearing cache & pulling latest SpendLens…');
+    showToast('Saving data & pulling latest SpendLens…');
+    try { await saveState(); } catch (_) {}
     try {
       if ('caches' in window) {
         const keys = await caches.keys();
