@@ -911,6 +911,128 @@ const SpendEngine = (() => {
       }
     }
 
+    // 2d. Online Shopping Order Receipts (Amazon.in, Meesho, Flipkart, Myntra, Nykaa)
+    //     Extracts exact product names to enrich card / UPI / Amazon Pay debits (never double-counts spend!)
+    if (/(?:^|@|\.)(amazon\.in|meesho\.com|flipkart\.com|myntra\.com|nykaa\.com)\b/i.test(fromLower) &&
+        !/amazonpay\.in|store-news|marketing|promo|newsletter/i.test(fromLower) &&
+        !/(shipped|dispatched|out\s+for\s+delivery|arriving|has\s+been\s+delivered|was\s+delivered|cancelled|refund|return|wishlist|price\s+drop|rate\s+your|review|feedback|offer|sale|deals)/i.test(subjLower) &&
+        /(your\s+amazon\.in\s+order|ordered\s*:|order\s+confirmed|order\s+total|order\s+has\s+been\s+placed|order\s+summary|tax\s+invoice|thank\s+you\s+for\s+(?:your\s+)?(?:order|shopping))/i.test(lower)) {
+      const cleanFull = fullText.replace(/&#8377;|&#x20b9;/gi, '₹').replace(/&quot;/gi, '"').replace(/&amp;/gi, '&');
+      const isAmazon = /amazon\.in/i.test(fromLower);
+      const isMeesho = /meesho\.com/i.test(fromLower);
+      const isFlipkart = /flipkart\.com/i.test(fromLower);
+      const isMyntra = /myntra\.com/i.test(fromLower);
+      const appName = isAmazon ? 'AMAZON' : isMeesho ? 'MEESHO' : isFlipkart ? 'FLIPKART' : isMyntra ? 'MYNTRA' : 'NYKAA';
+      const appLabel = isAmazon ? 'Amazon' : isMeesho ? 'Meesho' : isFlipkart ? 'Flipkart' : isMyntra ? 'Myntra' : 'Nykaa';
+
+      const NUM = '([0-9][0-9,]*(?:\\.[0-9]{1,2})?)';
+      const CUR = '(?:INR|Rs\\.?|₹)';
+      const totM = cleanFull.match(new RegExp(`(?:Order\\s*Total|Grand\\s*Total|Total\\s*Payable|Amount\\s*Paid|Total\\s*Amount|Total\\s+for\\s+this\\s+Order|Final\\s*Amount|Net\\s*Payable)\\s*[:\\-]?\\s*${CUR}?\\s*${NUM}`, 'i'))
+        || cleanFull.match(new RegExp(`${CUR}\\s*${NUM}`, 'i'));
+      const amount = totM ? parseAmount(totM[1]) : 0;
+
+      const items = [];
+      const skipNoiseRe = /^(?:order|order details|order summary|order total|grand total|item subtotal|subtotal|shipping|delivery|free delivery|arriving|guaranteed|track package|view or manage|hello|hi |dear |thank you|billing|payment|total|tax|gst|discount|promotion|sold by|qty|quantity)/i;
+      const pushCleanItem = (rawName, qty = '') => {
+        let s = String(rawName || '')
+          .replace(/\s+/g, ' ')
+          .replace(/^(?:Order\s+Details|Arriving\s+[A-Za-z0-9, ]+?|Delivery\s+Estimate[^:]*:|Package\s+\d+\s*:?)\s*/i, '')
+          .replace(/^[\s*•\-:|]+|[\s*•\-:|.,]+$/g, '')
+          .replace(/^\d+\s+of\s*:\s*/i, '')
+          .trim();
+        if (s.length < 3 || skipNoiseRe.test(s) || /^https?:/i.test(s)) return;
+        if (s.length > 72) s = s.slice(0, 69).trim() + '…';
+        if (!items.some(x => x.toLowerCase().includes(s.slice(0, 22).toLowerCase()))) {
+          items.push(qty && Number(qty) > 1 ? `${qty}x ${s}` : s);
+        }
+      };
+
+      if (isAmazon) {
+        // 1) Subject quoted item: 'Your Amazon.in order of "Philips Garment Steamer..." and 2 more items'
+        const subjItem = subject.match(/(?:your\s+amazon\.in\s+order(?:\s+#[0-9\-]+)?\s+of|ordered\s*:)\s*["“']([^"”']{3,120})["”'](?:\s+and\s+(\d+)\s+more\s+items?)?/i);
+        if (subjItem && subjItem[1]) pushCleanItem(subjItem[1]);
+
+        // 2) Body "<Item Title> Sold by:" blocks (standard across multi-item auto-confirm@amazon.in emails)
+        const soldByRe = /(?:(\d+)\s+of\s*:\s*|\*\s*)?([A-Za-z0-9][^*\n₹]{3,110}?)\s+Sold\s+by\s*:/gi;
+        let sm;
+        while ((sm = soldByRe.exec(cleanFull)) !== null && items.length < 10) {
+          // Take the trailing product phrase if earlier sentence fragments got attached
+          const seg = sm[2].split(/(?:Guaranteed\s+delivery|Delivery\s+date|Arriving\s+(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Tomorrow|Today)|Order\s+#[0-9\-]+)/i).pop();
+          pushCleanItem(seg, sm[1] || '');
+        }
+      } else {
+        // Meesho / Flipkart / Myntra / Nykaa subject & body patterns
+        const subjItem = subject.match(/(?:order\s+(?:for|of|confirmed\s*[:\-]))\s*["“']?([^"”'\n|]{3,90}?)["”']?(?:\s+(?:is|has|confirmed)|$)/i);
+        if (subjItem && subjItem[1]) pushCleanItem(subjItem[1]);
+
+        const prodLblRe = /(?:Product(?:\s*Name)?|Item(?:\s*Name)?)\s*[:\-]\s*([A-Za-z0-9][^₹\n|]{3,85}?)(?=\s+(?:Size|Qty|Quantity|Color|Colour|Price|Amount|Seller|Sold\s+by|Rs\.?|INR|₹|\n|$))/gi;
+        let pm;
+        while ((pm = prodLblRe.exec(cleanFull)) !== null && items.length < 10) {
+          pushCleanItem(pm[1]);
+        }
+        if (items.length === 0) {
+          const sizeQtyRe = /([A-Za-z][A-Za-z0-9 &'.\-()\/]{3,75}?)\s+(?:Size\s*[:\-]\s*[A-Za-z0-9 ]{1,12}|Qty\s*[:\-]\s*(\d+))/gi;
+          while ((pm = sizeQtyRe.exec(cleanFull)) !== null && items.length < 10) {
+            pushCleanItem(pm[1], pm[2] || '');
+          }
+        }
+      }
+
+      // Generic "2 x Product Name" fallback across all shopping stores
+      if (items.length === 0) {
+        const xRe = /\b(\d+)\s*[xX×]\s*([A-Za-z][A-Za-z0-9 &'.\-()\/]{3,75}?)(?=\s*(?:₹|Rs\.?|INR|\d+\.\d{2}|\n|\||$))/g;
+        let xm;
+        while ((xm = xRe.exec(cleanFull)) !== null && items.length < 10) {
+          pushCleanItem(xm[2], xm[1]);
+        }
+      }
+
+      if (amount > 0 && items.length > 0) {
+        let isoDate = new Date().toISOString().slice(0, 10);
+        let time24 = '12:00';
+        if (date) {
+          const d = new Date(date);
+          if (!isNaN(d.getTime())) {
+            isoDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            time24 = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+          }
+        }
+        const itemsSummary = items.join(', ');
+        const noteText = `Items: ${itemsSummary}`;
+        return {
+          id: makeId('shp', [appName, isoDate, time24, amount, itemsSummary.slice(0, 40)]),
+          source: 'gmail',
+          sources: ['gmail'],
+          isShoppingReceipt: true,
+          shoppingApp: appName,
+          shoppingAppLabel: appLabel,
+          swiggyItems: itemsSummary,
+          date: isoDate,
+          time: time24,
+          timeDisplay: time24,
+          timestamp: `${isoDate}T${time24}:00`,
+          place: appName,
+          merchantKey: appName,
+          amount,
+          drcr: 'DR',
+          account: `${appLabel} Order Receipt`,
+          bank: appLabel,
+          walletId: null,
+          axioExpense: '',
+          axioIncome: '',
+          axioCategory: '',
+          category: 'SHOPPING',
+          kind: 'expense',
+          kindReason: noteText,
+          tags: '#ShoppingReceipt',
+          note: noteText,
+          manualOverride: false,
+          duplicateOf: null,
+          flags: [`Receipt: ${appLabel}`]
+        };
+      }
+    }
+
     // 3. Must contain a real transaction action word
     const hasTxVerb = /(debited|debit intimation|credit intimation|spent|paid|deducted|used at|used for a transaction|purchase of|transaction of|txn of|credited|received|refund of|payment of|withdrawn|is approved)/i.test(lower);
     if (!hasTxVerb) return null;
@@ -1364,12 +1486,16 @@ const SpendEngine = (() => {
       const d2 = extractAcctDigits(a2);
       return !!(d1 && d2 && (d1 === d2 || d1.endsWith(d2) || d2.endsWith(d1)));
     };
-    const sourceOrder = (t) => (t.source === 'axio' ? 0 : (t.isSwiggyReceipt || t.isOrderReceipt || t.isGyftrVoucher) ? 2 : 1);
+    const sourceOrder = (t) => (t.source === 'axio' ? 0 : (t.isSwiggyReceipt || t.isOrderReceipt || t.isShoppingReceipt || t.isGyftrVoucher) ? 2 : 1);
     const ordered = [...list].sort((a, b) => sourceOrder(a) - sourceOrder(b));
     const seenByRupee = new Map(); // bucket by rounded integer rupee for O(1) lookup (supports ±₹1.50 Swiggy rounding)
     for (const tx of ordered) {
       const rKey = Math.round(tx.amount);
-      const buckets = (tx.isSwiggyReceipt || tx.isOrderReceipt || tx._wasGenericAlert) ? [rKey - 1, rKey, rKey + 1] : [rKey];
+      const buckets = tx.isShoppingReceipt
+        ? [rKey - 2, rKey - 1, rKey, rKey + 1, rKey + 2]
+        : (tx.isSwiggyReceipt || tx.isOrderReceipt || tx._wasGenericAlert)
+          ? [rKey - 1, rKey, rKey + 1]
+          : [rKey];
       let dupMatch = null;
 
       outer:
@@ -1465,6 +1591,40 @@ const SpendEngine = (() => {
             break outer;
           }
 
+          // 3c2. Online Shopping Order Receipt Enrichment (Amazon.in, Meesho, Flipkart, Myntra, Nykaa)
+          if (tx.isShoppingReceipt && !prev.isShoppingReceipt && dDiff <= 3 && Math.abs(prev.amount - tx.amount) <= 2.5) {
+            const storeRe = tx.shoppingApp === 'AMAZON'
+              ? /AMAZON|ASSPL/i
+              : tx.shoppingApp === 'MEESHO'
+                ? /MEESHO|FASHNEAR/i
+                : new RegExp(tx.shoppingApp, 'i');
+            const storeMatches = storeRe.test(prev.place || '') ||
+              (tx.shoppingApp === 'AMAZON' && prev.walletId === 'amazon_pay') ||
+              (dDiff === 0 && prev._wasGenericAlert);
+            if (storeMatches && !prev._shopMatched) {
+              dupMatch = prev;
+              tx.duplicateOf = prev.id;
+              prev._shopMatched = true;
+              if (!prev.sources.includes('gmail')) prev.sources.push('gmail');
+              if (prev._wasGenericAlert) {
+                prev.place = tx.place;
+                prev.merchantKey = tx.merchantKey;
+              }
+              if (!prev.manualOverride && (prev.category === 'UNCATEGORIZED' || prev.kindReason === 'Rule: HSBC + Amazon (Utilities)')) {
+                prev.category = 'SHOPPING';
+                prev.needsReview = false;
+              }
+              if (tx.swiggyItems) {
+                prev.swiggyItems = tx.swiggyItems;
+                prev.note = `Items: ${tx.swiggyItems}`;
+                prev.kindReason = `Items: ${tx.swiggyItems}`;
+              }
+              const badge = `Receipt: ${tx.shoppingAppLabel || tx.shoppingApp}`;
+              if (!prev.flags.includes(badge)) prev.flags.push(badge);
+              break outer;
+            }
+          }
+
           const hasGenericSide = tx._wasGenericAlert || prev._wasGenericAlert;
           const amtTol = hasGenericSide ? 0.51 : 0.01;
           if (Math.abs(prev.amount - tx.amount) > amtTol) continue;
@@ -1512,6 +1672,33 @@ const SpendEngine = (() => {
         tx.kind = 'verification';
         tx.walletId = null;
         tx.kindReason = 'Voucher email metadata (not a separate charge)';
+        continue;
+      }
+      // A2) Unmatched Online Shopping order confirmation emails: check split-shipment sum first, then silence so they never double-count!
+      if (tx.isShoppingReceipt) {
+        const storeRe = tx.shoppingApp === 'AMAZON' ? /AMAZON|ASSPL/i : tx.shoppingApp === 'MEESHO' ? /MEESHO|FASHNEAR/i : new RegExp(tx.shoppingApp, 'i');
+        const parts = list.filter(p => !p.duplicateOf && !p.isShoppingReceipt && p.drcr === 'DR' && !p._shopMatched &&
+          Math.abs(p._dayNum - tx._dayNum) <= 3 && (storeRe.test(p.place || '') || (tx.shoppingApp === 'AMAZON' && p.walletId === 'amazon_pay')));
+        if (parts.length >= 2 && parts.length <= 5) {
+          const sumParts = parts.reduce((s, p) => s + p.amount, 0);
+          if (Math.abs(sumParts - tx.amount) <= 3) {
+            for (const p of parts) {
+              p._shopMatched = true;
+              if (tx.swiggyItems) {
+                p.swiggyItems = tx.swiggyItems;
+                p.note = `Items (split order): ${tx.swiggyItems}`;
+                p.kindReason = `Items (split order): ${tx.swiggyItems}`;
+              }
+              const badge = `Receipt: ${tx.shoppingAppLabel || tx.shoppingApp}`;
+              if (!p.flags.includes(badge)) p.flags.push(badge);
+            }
+            tx.duplicateOf = parts[0].id;
+            continue;
+          }
+        }
+        tx.kind = 'verification';
+        tx.walletId = null;
+        tx.kindReason = 'Order confirmation metadata (matched to card/Amazon Pay charge)';
         continue;
       }
       // B) Heal legacy 3-digit truncated Swiggy receipts (e.g. 1279 -> 127, 1807 -> 180, 1260 -> 126)
@@ -2177,6 +2364,150 @@ const SpendEngine = (() => {
     };
   }
 
+  // Parse official Amazon "Request My Data" Order History CSV (Retail.OrderHistory.1.csv)
+  // Enriches all historical Amazon transactions with exact product titles without double-counting!
+  function parseAmazonOrderCSV(csvText) {
+    const rows = parseCSVText(csvText);
+    let headerIdx = -1;
+    for (let i = 0; i < Math.min(rows.length, 10); i++) {
+      const upper = rows[i].map(c => (c || '').trim().replace(/^"|"$/g, '').toUpperCase());
+      if (upper.includes('PRODUCT NAME') && upper.includes('ORDER ID') && (upper.includes('TOTAL OWED') || upper.includes('UNIT PRICE'))) {
+        headerIdx = i;
+        break;
+      }
+    }
+    if (headerIdx === -1) return null;
+
+    const headers = rows[headerIdx].map(h => (h || '').trim().toUpperCase());
+    const idx = (name) => headers.indexOf(name);
+    const iOrderId = idx('ORDER ID');
+    const iDate = idx('ORDER DATE');
+    const iProd = idx('PRODUCT NAME');
+    const iOwed = idx('TOTAL OWED') !== -1 ? idx('TOTAL OWED') : idx('UNIT PRICE');
+    const iQty = idx('QUANTITY');
+    const iStatus = idx('ORDER STATUS');
+
+    const byOrder = new Map();
+    const itemReceipts = [];
+
+    for (let i = headerIdx + 1; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r || r.length < 4) continue;
+      const status = iStatus !== -1 ? (r[iStatus] || '') : '';
+      if (/cancel/i.test(status)) continue;
+
+      const rawProd = (r[iProd] || '').trim();
+      if (!rawProd || /^not available$/i.test(rawProd)) continue;
+      const amount = parseAmount(r[iOwed]);
+      if (amount <= 0) continue;
+
+      const rawDate = (r[iDate] || '').trim();
+      let isoDate = '';
+      let time24 = '12:00';
+      const isoM = rawDate.match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/);
+      if (isoM) {
+        isoDate = isoM[1];
+        if (isoM[2]) time24 = isoM[2];
+      } else {
+        const d = new Date(rawDate);
+        if (!isNaN(d.getTime())) {
+          isoDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+          time24 = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        }
+      }
+      if (!isoDate) continue;
+
+      const qty = iQty !== -1 ? parseInt(r[iQty], 10) || 1 : 1;
+      const shortProd = rawProd.length > 72 ? rawProd.slice(0, 69).trim() + '…' : rawProd;
+      const label = qty > 1 ? `${qty}x ${shortProd}` : shortProd;
+      const orderId = (r[iOrderId] || `${isoDate}_${i}`).trim();
+
+      if (!byOrder.has(orderId)) {
+        byOrder.set(orderId, { orderId, isoDate, time24, total: 0, items: [] });
+      }
+      const grp = byOrder.get(orderId);
+      grp.total = Math.round((grp.total + amount) * 100) / 100;
+      if (!grp.items.includes(label)) grp.items.push(label);
+
+      // Also keep per-line item if split-billed separately by Amazon
+      itemReceipts.push({ orderId, isoDate, time24, amount, label });
+    }
+
+    const out = [];
+    for (const grp of byOrder.values()) {
+      const itemsSummary = grp.items.slice(0, 10).join(', ');
+      out.push({
+        id: makeId('amzcsv', [grp.orderId, grp.isoDate, grp.total]),
+        source: 'gmail',
+        sources: ['amazon_csv'],
+        isShoppingReceipt: true,
+        shoppingApp: 'AMAZON',
+        shoppingAppLabel: 'Amazon',
+        swiggyItems: itemsSummary,
+        date: grp.isoDate,
+        time: grp.time24,
+        timeDisplay: grp.time24,
+        timestamp: `${grp.isoDate}T${grp.time24}:00`,
+        place: 'AMAZON',
+        merchantKey: 'AMAZON',
+        amount: grp.total,
+        drcr: 'DR',
+        account: 'Amazon Order History',
+        bank: 'Amazon',
+        walletId: null,
+        axioExpense: '',
+        axioIncome: '',
+        axioCategory: '',
+        category: 'SHOPPING',
+        kind: 'expense',
+        kindReason: `Items: ${itemsSummary}`,
+        tags: '#ShoppingReceipt',
+        note: `Items: ${itemsSummary}`,
+        manualOverride: false,
+        duplicateOf: null,
+        flags: ['Receipt: Amazon']
+      });
+    }
+    // For multi-item orders where Amazon charged per item shipment, emit sub-item receipts too
+    for (const it of itemReceipts) {
+      const grp = byOrder.get(it.orderId);
+      if (grp && grp.items.length > 1) {
+        out.push({
+          id: makeId('amzitem', [it.orderId, it.isoDate, it.amount, it.label.slice(0, 30)]),
+          source: 'gmail',
+          sources: ['amazon_csv'],
+          isShoppingReceipt: true,
+          shoppingApp: 'AMAZON',
+          shoppingAppLabel: 'Amazon',
+          swiggyItems: it.label,
+          date: it.isoDate,
+          time: it.time24,
+          timeDisplay: it.time24,
+          timestamp: `${it.isoDate}T${it.time24}:00`,
+          place: 'AMAZON',
+          merchantKey: 'AMAZON',
+          amount: it.amount,
+          drcr: 'DR',
+          account: 'Amazon Order History',
+          bank: 'Amazon',
+          walletId: null,
+          axioExpense: '',
+          axioIncome: '',
+          axioCategory: '',
+          category: 'SHOPPING',
+          kind: 'expense',
+          kindReason: `Items: ${it.label}`,
+          tags: '#ShoppingReceipt',
+          note: `Items: ${it.label}`,
+          manualOverride: false,
+          duplicateOf: null,
+          flags: ['Receipt: Amazon']
+        });
+      }
+    }
+    return out;
+  }
+
   return {
     DEFAULT_CATEGORIES,
     DEFAULT_WALLETS,
@@ -2186,6 +2517,7 @@ const SpendEngine = (() => {
     cleanMerchantDisplayName,
     isGenericAlertPlace,
     parseAxioCSV,
+    parseAmazonOrderCSV,
     parseBankEmail,
     parseSwiggyWebOrder,
     parseCreditCardStatement,

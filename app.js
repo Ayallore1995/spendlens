@@ -973,6 +973,7 @@ function renderOverview(scoped, a) {
             <span>•</span>
             <span>${escapeHtml(t.timeDisplay)}</span>
           </div>
+          ${t.swiggyItems ? `<div class="mini-tx-items">🛍️ ${escapeHtml(t.swiggyItems)}</div>` : ''}
         </div>
         <div class="mini-tx-amt ${t.drcr === 'CR' ? 'amt-cr' : ''}">
           ${t.drcr === 'CR' ? '+' : ''}${fmt(t.amount)}
@@ -1247,6 +1248,7 @@ function renderBreakdown(a) {
                   <span>•</span>
                   <span>${escapeHtml(t.account)}</span>
                 </div>
+                ${t.swiggyItems ? `<div class="mini-tx-items">🛍️ ${escapeHtml(t.swiggyItems)}</div>` : ''}
               </div>
               <div class="mini-tx-amt">${fmt(t.amount)}</div>
             </div>
@@ -1420,7 +1422,7 @@ function renderTransactions(scoped) {
     if (amtF === '2000_10000' && (t.amount < 2000 || t.amount > 10000)) return false;
     if (amtF === 'OVER_10000' && t.amount <= 10000) return false;
     if (q) {
-      const hay = `${t.date} ${t.place} ${t.account} ${t.category} ${t.note} ${t.kindReason}`.toLowerCase();
+      const hay = `${t.date} ${t.place} ${t.account} ${t.category} ${t.note} ${t.kindReason} ${t.swiggyItems || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -1443,7 +1445,8 @@ function renderTransactions(scoped) {
     const srcBadge = t.sources.includes('gmail')
       ? `<span class="kpi-badge badge-purple" style="margin-left:4px;">Gmail</span>`
       : '';
-    const subNote = t.kindReason || t.note || '';
+    const hasItems = Boolean(t.swiggyItems || /^Items/i.test(t.note || ''));
+    const subNote = t.swiggyItems ? `🛍️ ${t.swiggyItems}` : (t.kindReason || t.note || '');
     const amtFormatted = `${t.drcr === 'CR' ? '+' : ''}${SpendEngine.fmtINR(t.amount)}`;
     const cColor = getCategoryColor(t.category);
     return `
@@ -1461,7 +1464,7 @@ function renderTransactions(scoped) {
             <span class="mob-meta">${t.date.slice(5)} ${escapeHtml(t.timeDisplay)}</span>
             ${catBadgeHtml(t.category)}
           </div>
-          ${subNote ? `<div class="mob-note">${escapeHtml(subNote)}</div>` : ''}
+          ${subNote ? `<div class="mob-note ${hasItems ? 'has-items' : ''}">${escapeHtml(subNote)}</div>` : ''}
         </td>
         <td class="desk-only">${escapeHtml(t.account)}</td>
         <td class="desk-only">${catBadgeHtml(t.category)}</td>
@@ -2444,11 +2447,18 @@ function handleFiles(files) {
       try {
         const text = reader.result;
         if (file.name.toLowerCase().endsWith('.csv')) {
-          const { ownerName, transactions } = SpendEngine.parseAxioCSV(text);
-          if (ownerName && !state.ownerName) state.ownerName = ownerName;
-          const res = mergeRawTransactions(transactions);
-          importedCount += res.added;
-          skippedDups += res.skipped;
+          const amzOrders = SpendEngine.parseAmazonOrderCSV ? SpendEngine.parseAmazonOrderCSV(text) : null;
+          if (amzOrders && amzOrders.length > 0) {
+            const res = mergeRawTransactions(amzOrders);
+            importedCount += res.added;
+            skippedDups += res.skipped;
+          } else {
+            const { ownerName, transactions } = SpendEngine.parseAxioCSV(text);
+            if (ownerName && !state.ownerName) state.ownerName = ownerName;
+            const res = mergeRawTransactions(transactions);
+            importedCount += res.added;
+            skippedDups += res.skipped;
+          }
         } else if (file.name.toLowerCase().endsWith('.json') || file.name.toLowerCase().endsWith('.txt')) {
           const data = JSON.parse(text);
           if (data.rawTransactions) {
@@ -3575,29 +3585,35 @@ function buildAiExportData(includeTransactions = true) {
     .sort((x, y) => y.amount - x.amount)
     .map(t => ({ date: t.date, merchant: sanitizeLabelForAi(t.place), category: t.category, amount_inr: Math.round(t.amount) }));
 
-  // Separate itemized breakdown for Online Groceries (Instamart) vs Online Food Delivery (Swiggy)
+  // Separate itemized breakdown for Online Groceries, Online Food Delivery, and Online Shopping (Amazon, Meesho, etc.)
   const extractItems = (t) => {
-    const rawItems = t.swiggyItems || (t.tags === '#SwiggyReceipt' || /^Items:/i.test(t.note || '') ? t.note : '');
+    const rawItems = t.swiggyItems || (t.tags === '#SwiggyReceipt' || t.tags === '#ShoppingReceipt' || /^Items/i.test(t.note || '') ? t.note : '');
     if (!rawItems) return [];
-    const cleaned = rawItems.replace(/^Swiggy.*?:\s*/i, '').replace(/^Items:\s*/i, '');
+    const cleaned = rawItems.replace(/^Swiggy.*?:\s*/i, '').replace(/^Items(?:\s*\(split order\))?:\s*/i, '');
     return cleaned.split(/,\s*/)
-      .map(part => sanitizeLabelForAi(part.replace(/^\d+\s*x\s*/i, '')).slice(0, 64))
+      .map(part => sanitizeLabelForAi(part.replace(/^\d+\s*x\s*/i, '')).slice(0, 72))
       .filter(item => item && item.length >= 3 && !/wallet|receipt|swiggy money|verified via/i.test(item));
   };
 
   const groceryItemCounts = {};
   const foodItemCounts = {};
+  const shoppingItemCounts = {};
   const itemizedGroceryOrders = [];
   const itemizedFoodOrders = [];
+  const itemizedShoppingOrders = [];
 
   for (const t of spends) {
     const items = extractItems(t);
     if (!items.length) continue;
-    const isGrocery = t.category === 'GROCERIES' || /INSTAMART/i.test(t.place || '');
+    const isGrocery = t.category === 'GROCERIES' || /INSTAMART|BIGBASKET|BLINKIT|ZEPTO/i.test(t.place || '');
+    const isShopping = !isGrocery && (t.category === 'SHOPPING' || /AMAZON|MEESHO|FLIPKART|MYNTRA|NYKAA/i.test(t.place || ''));
     const orderEntry = { date: t.date, merchant: sanitizeLabelForAi(t.place), amount_inr: Math.round(t.amount), items };
     if (isGrocery) {
       itemizedGroceryOrders.push(orderEntry);
       for (const it of items) groceryItemCounts[it] = (groceryItemCounts[it] || 0) + 1;
+    } else if (isShopping) {
+      itemizedShoppingOrders.push(orderEntry);
+      for (const it of items) shoppingItemCounts[it] = (shoppingItemCounts[it] || 0) + 1;
     } else {
       itemizedFoodOrders.push(orderEntry);
       for (const it of items) foodItemCounts[it] = (foodItemCounts[it] || 0) + 1;
@@ -3615,6 +3631,13 @@ function buildAiExportData(includeTransactions = true) {
     itemized_orders_count: itemizedFoodOrders.length,
     top_dishes: Object.entries(foodItemCounts).sort((x, y) => y[1] - x[1]).slice(0, 50).map(([dish, count]) => ({ dish, count })),
     recent_itemized_orders: itemizedFoodOrders.sort((x, y) => y.date.localeCompare(x.date)).slice(0, 60)
+  };
+
+  const shopping_items_analysis = {
+    itemized_orders_count: itemizedShoppingOrders.length,
+    coverage_note: 'Item-level details come from Amazon.in, Meesho, Flipkart, Myntra, Nykaa order confirmation emails or Amazon Order History CSV.',
+    top_shopping_items: Object.entries(shoppingItemCounts).sort((x, y) => y[1] - x[1]).slice(0, 50).map(([item, count]) => ({ item, count })),
+    itemized_purchases: itemizedShoppingOrders.sort((x, y) => y.amount_inr - x.amount_inr || y.date.localeCompare(x.date)).slice(0, 80)
   };
 
   // Credit cards (anonymized: nickname + bank + milestone progress, NO card digits)
@@ -3659,6 +3682,7 @@ function buildAiExportData(includeTransactions = true) {
     one_off_major_spends,
     grocery_items_analysis,
     food_delivery_items_analysis,
+    shopping_items_analysis,
     credit_cards
   };
 
@@ -3693,12 +3717,12 @@ ${contextNote || 'No special life events noted — treat spikes above the thresh
 **How the JSON is structured:**
 - \`summary\`: Overall recurring vs one-off totals (threshold: ${outlierThreshold > 0 ? fmt(outlierThreshold) : 'none'}), reimbursements, micro-spends (<₹500), and weekday vs weekend averages.
 - \`monthly_trend\`: Month-by-month recurring vs one-off spend + top categories.
-- \`categories\`, \`top_recurring_merchants\`, \`one_off_major_spends\`, \`grocery_items_analysis\` (per-item Instamart grocery orders & frequencies), \`food_delivery_items_analysis\` (per-dish Swiggy orders), \`credit_cards\`, and \`transactions\`.
+- \`categories\`, \`top_recurring_merchants\`, \`one_off_major_spends\`, \`shopping_items_analysis\` (per-item Amazon, Meesho & online retail purchases), \`grocery_items_analysis\` (per-item Instamart/BigBasket/Blinkit/Zepto grocery orders), \`food_delivery_items_analysis\` (per-dish Swiggy/Zomato orders), \`credit_cards\`, and \`transactions\`.
 
 **Please analyze this deeply and start a conversation with me:**
 1. **True Monthly Lifestyle Baseline**: Separate my normal recurring monthly burn from major one-off life events (like wedding / house renovation). What is my real monthly baseline?
-2. **Top 5 Money Leaks & Hidden Waste**: Call out exact merchants, categories, frequency, and realistic ₹/month savings — be blunt, not generic.
-3. **Food Delivery vs Groceries & Item Patterns**: Analyze Online Food vs Dining Out vs Groceries (and any repeated Swiggy/Instamart items).
+2. **Top 5 Money Leaks & Shopping Overspend**: Audit \`shopping_items_analysis\` (Amazon, Meesho, etc.) alongside my top merchants to flag exact products, impulse buys, or sub-categories where I'm overspending — be blunt, not generic.
+3. **Food Delivery vs Groceries & Item Patterns**: Analyze Online Food vs Dining Out vs Groceries (and any repeated Swiggy/Instamart/BigBasket items).
 4. **Behavioral Patterns**: Spot weekend spikes, sub-₹500 micro-spend creep, subscription/recurring leaks, and any categories trending up over time.
 5. **Credit Card & Reward Optimization**: Based on my spend categories and \`credit_cards\` milestones, am I routing spends to the right cards or close to any fee-waiver/milestone targets?
 6. **Interactive Follow-Up**: End with 3 sharp clarifying questions so we can build a realistic next-month budget together.`;

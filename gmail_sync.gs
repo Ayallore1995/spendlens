@@ -22,6 +22,8 @@ function buildQuery(daysBack, afterDate, beforeDate) {
     '  (from:(gyftr.com OR woohoo.in) (voucher OR "gift card" OR "e-gift" OR Swiggy OR Amazon OR Zomato OR Uber))',
     '  OR',
     '  (from:(swiggy.in OR instamart.in OR zomato.com OR bigbasket.com OR blinkit.com OR grofers.com OR zeptonow.com OR zepto.com) (order OR instamart OR delivered OR invoice OR summary OR receipt OR "Swiggy Money") -subject:(offer OR off OR coupon OR win OR sale OR deals))',
+    '  OR',
+    '  (from:(auto-confirm@amazon.in OR amazon.in OR meesho.com OR flipkart.com OR myntra.com OR nykaa.com) ("Your Amazon.in order" OR "Ordered:" OR "Order Total" OR "order confirmed" OR "order has been placed" OR "Order Summary" OR "Tax Invoice") -from:(amazonpay.in OR store-news OR marketing OR promo OR newsletter) -subject:(shipped OR dispatched OR "out for delivery" OR arriving OR "has been delivered" OR "was delivered" OR offer OR sale OR deals OR wishlist OR "price drop" OR review OR feedback))',
     ')',
     dateFilter
   ].join(' ');
@@ -119,10 +121,10 @@ function runExport(daysBack, maxEmails, fileName) {
     const subject = hdrs.subject || '';
     const from = hdrs.from || '';
     const date = hdrs.date ? new Date(hdrs.date).toISOString() : new Date(Number(full.internalDate)).toISOString();
-    const isSwiggyOrder = /(swiggy\.in|instamart\.in)/i.test(from) && /order/i.test(subject);
-    const body = (extractBody(full.payload) || full.snippet || '').slice(0, isSwiggyOrder ? 8000 : 2500);
+    const isRichReceipt = /(swiggy\.in|instamart\.in|zomato\.com|bigbasket\.com|blinkit\.com|zepto|amazon\.in|meesho\.com|flipkart\.com|myntra\.com|nykaa\.com)/i.test(from);
+    const body = (extractBody(full.payload) || full.snippet || '').slice(0, isRichReceipt ? 8000 : 2500);
 
-    if (isSwiggyOrder || /(?:INR|Rs\.?|₹)\s*[0-9]/i.test(subject + ' ' + body)) {
+    if (isRichReceipt || /(?:INR|Rs\.?|₹)\s*[0-9]/i.test(subject + ' ' + body)) {
       items.push({ subject, from, date, body });
     }
     Utilities.sleep(150);
@@ -176,9 +178,9 @@ function fetchEmailsPage({ daysBack = 14, afterDate = '', beforeDate = '', pageT
     const subject = hdrs.subject || '';
     const from = hdrs.from || '';
     const date = hdrs.date ? new Date(hdrs.date).toISOString() : new Date(Number(full.internalDate)).toISOString();
-    const isSwiggyOrder = /(swiggy\.in|instamart\.in|zomato\.com)/i.test(from) && /order/i.test(subject);
-    const body = (extractBody(full.payload) || full.snippet || '').slice(0, isSwiggyOrder ? 8000 : 2500);
-    if (isSwiggyOrder || /(?:INR|Rs\.?|₹)\s*[0-9]/i.test(subject + ' ' + body)) {
+    const isRichReceipt = /(swiggy\.in|instamart\.in|zomato\.com|bigbasket\.com|blinkit\.com|zepto|amazon\.in|meesho\.com|flipkart\.com|myntra\.com|nykaa\.com)/i.test(from);
+    const body = (extractBody(full.payload) || full.snippet || '').slice(0, isRichReceipt ? 8000 : 2500);
+    if (isRichReceipt || /(?:INR|Rs\.?|₹)\s*[0-9]/i.test(subject + ' ' + body)) {
       items.push({ subject, from, date, body });
     }
     Utilities.sleep(100);

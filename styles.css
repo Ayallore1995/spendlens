@@ -881,11 +881,13 @@ body.mobile-view .toast { bottom: 74px; right: 12px; left: 12px; text-align: cen
 .mini-tx-name { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini-tx-meta { font-size: 11px; color: var(--muted); margin-top: 2px; display: flex; align-items: center; gap: 6px; }
 .mini-tx-cat { color: var(--accent); font-weight: 600; }
+.mini-tx-items { font-size: 11px; color: var(--accent); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini-tx-amt { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* Compact 2-line native mobile card layout (hidden on desktop) */
 .mob-amt, .mob-row2 { display: none; }
 .mob-note { display: none; }
+.mob-note.has-items { display: block; font-size: 11px; color: var(--accent); margin-top: 3px; max-width: 420px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 body.mobile-view header.topbar {
   gap: 8px;
@@ -998,12 +1000,17 @@ body.mobile-view .mob-row2 {
   color: var(--muted);
 }
 body.mobile-view .mob-note {
+  display: block;
   font-size: 11px;
   color: var(--muted);
   margin-top: 4px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+body.mobile-view .mob-note.has-items {
+  color: var(--accent);
+  max-width: 100%;
 }
 body.mobile-view .btn-sm { padding: 6px 12px; font-size: 12.5px; }
 
