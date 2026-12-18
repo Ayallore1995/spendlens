@@ -2437,7 +2437,8 @@ const THEME_META_COLORS = {
   amoled: '#000000',
   gold: '#12100e',
   light: '#f3f5f9',
-  mint: '#f1f7f5'
+  mint: '#f1f7f5',
+  retro98: '#008080'
 };
 
 function applyTheme(themeId) {

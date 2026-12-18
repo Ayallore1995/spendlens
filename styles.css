@@ -1707,6 +1707,161 @@ body.mobile-view .bnav-ico {
   flex-shrink: 0;
 }
 
+/* =========================================================================
+   RETRO 98 / CLASSIC WEB 1.0 THEME (Visuals only — 100% modern features!)
+   ========================================================================= */
+:root[data-theme="retro98"] {
+  --bg: #008080;
+  --surface: #c0c0c0;
+  --surface-2: #dfdfdf;
+  --border: #808080;
+  --text: #000000;
+  --muted: #333333;
+  --accent: #000080;
+  --accent-soft: #d4d0c8;
+  --green: #006400;
+  --green-soft: #c8e6c9;
+  --amber: #8a4b00;
+  --amber-soft: #ffe0b2;
+  --red: #b00020;
+  --red-soft: #ffcdd2;
+  --purple: #4a148c;
+  --purple-soft: #e1bee7;
+  --nav-bg: #c0c0c0;
+  --radius: 0px;
+}
+
+:root[data-theme="retro98"] body {
+  font-family: "Tahoma", "Verdana", "MS Sans Serif", Arial, sans-serif;
+  background-image: radial-gradient(rgba(255,255,255,0.08) 1px, transparent 0);
+  background-size: 4px 4px;
+}
+
+:root[data-theme="retro98"] .card,
+:root[data-theme="retro98"] .cf-hero,
+:root[data-theme="retro98"] .home-widget,
+:root[data-theme="retro98"] .cc-row,
+:root[data-theme="retro98"] .modal,
+:root[data-theme="retro98"] .highlight-card,
+:root[data-theme="retro98"] .bank-usage-card,
+:root[data-theme="retro98"] .qact-btn,
+:root[data-theme="retro98"] .bottom-nav {
+  border-radius: 0 !important;
+  border: 2px solid !important;
+  border-color: #ffffff #404040 #404040 #ffffff !important;
+  box-shadow: inset -1px -1px 0 #808080, inset 1px 1px 0 #dfdfdf !important;
+  background: #c0c0c0 !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-theme="retro98"] .topbar {
+  background: linear-gradient(90deg, #000080, #1084d0);
+  color: #ffffff;
+  padding: 8px 10px;
+  border: 2px solid;
+  border-color: #ffffff #404040 #404040 #ffffff;
+  margin-bottom: 12px;
+}
+
+:root[data-theme="retro98"] .topbar h1,
+:root[data-theme="retro98"] .topbar span {
+  color: #ffffff !important;
+}
+
+:root[data-theme="retro98"] .brand-logo {
+  border-radius: 0;
+  background: #c0c0c0;
+  color: #000080;
+  border: 2px solid;
+  border-color: #ffffff #404040 #404040 #ffffff;
+  font-weight: 900;
+}
+
+:root[data-theme="retro98"] .btn,
+:root[data-theme="retro98"] .chip,
+:root[data-theme="retro98"] .cc-pill,
+:root[data-theme="retro98"] .tab-btn,
+:root[data-theme="retro98"] .theme-swatch,
+:root[data-theme="retro98"] .cc-edit-btn,
+:root[data-theme="retro98"] .nav-back-btn {
+  border-radius: 0 !important;
+  background: #c0c0c0;
+  color: #000000;
+  border: 2px solid !important;
+  border-color: #ffffff #404040 #404040 #ffffff !important;
+  box-shadow: inset -1px -1px 0 #808080;
+}
+
+:root[data-theme="retro98"] .btn:active,
+:root[data-theme="retro98"] .chip.active,
+:root[data-theme="retro98"] .cc-pill.active,
+:root[data-theme="retro98"] .tab-btn.active {
+  border-color: #404040 #ffffff #ffffff #404040 !important;
+  background: #000080 !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme="retro98"] .btn-primary {
+  background: #000080 !important;
+  color: #ffffff !important;
+  font-weight: 700;
+}
+
+:root[data-theme="retro98"] .input,
+:root[data-theme="retro98"] select,
+:root[data-theme="retro98"] textarea,
+:root[data-theme="retro98"] .table-wrap,
+:root[data-theme="retro98"] .cc-bar-track,
+:root[data-theme="retro98"] .cf-split-bar,
+:root[data-theme="retro98"] .bar-track {
+  border-radius: 0 !important;
+  background: #ffffff !important;
+  color: #000000 !important;
+  border: 2px solid !important;
+  border-color: #808080 #ffffff #ffffff #808080 !important;
+}
+
+:root[data-theme="retro98"] .section-title {
+  background: linear-gradient(90deg, #000080, #1084d0);
+  color: #ffffff;
+  padding: 4px 8px;
+  margin: -10px -10px 10px -10px;
+  font-size: 13px;
+}
+
+:root[data-theme="retro98"] .section-title span {
+  color: #ffffff !important;
+}
+
+:root[data-theme="retro98"] .mini-tx,
+:root[data-theme="retro98"] body.mobile-view tr {
+  border-radius: 0 !important;
+  background: #ffffff !important;
+  border: 1px solid #808080 !important;
+  padding: 7px 9px !important;
+  margin-bottom: 5px;
+}
+
+:root[data-theme="retro98"] .mini-cc-tile {
+  border-radius: 0 !important;
+  border: 2px solid !important;
+  border-color: #ffffff #000000 #000000 #ffffff !important;
+  box-shadow: 2px 2px 0 #000000 !important;
+}
+
+:root[data-theme="retro98"] .kpi-badge,
+:root[data-theme="retro98"] .cc-tier-chip,
+:root[data-theme="retro98"] .tx-ico-badge {
+  border-radius: 0 !important;
+}
+
+:root[data-theme="retro98"] .bnav-btn.active {
+  background: #000080;
+  color: #ffffff !important;
+}
+
+
 
 
 
