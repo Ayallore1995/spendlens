@@ -1454,6 +1454,25 @@ body.mobile-view .bnav-ico {
   color: var(--text);
 }
 
+.cc-sub-ms {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 6px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cc-sub-ms-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+
 
 
 

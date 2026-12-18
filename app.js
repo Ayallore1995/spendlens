@@ -1441,6 +1441,26 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
     const milestoneRemaining = nextMilestoneTarget > 0 ? Math.max(nextMilestoneTarget - milestoneSpend, 0) : 0;
     const allMilestonesHit = milestoneTargets.length > 0 && completedTiers === milestoneTargets.length;
 
+    // Optional 2nd milestone (e.g. Quarterly ₹1.5L on Regalia Gold, or Monthly ₹10k on HSBC Live+)
+    const subMilestoneTarget = Number(cfg.subMilestoneTarget) || 0;
+    const subMilestonePeriod = cfg.subMilestonePeriod || 'quarterly';
+    let subMilestone = null;
+    if (subMilestoneTarget > 0) {
+      const subRange = getMilestoneRange(subMilestonePeriod, annivMonth, cfg.stmtDay, offset);
+      const subTx = allCardTx.filter(t => t.date >= subRange.from && t.date <= subRange.to);
+      const subSpend = sumNetBilled(subTx);
+      const subPct = Math.min((subSpend / subMilestoneTarget) * 100, 100);
+      subMilestone = {
+        spend: subSpend,
+        target: subMilestoneTarget,
+        pct: subPct,
+        remaining: Math.max(subMilestoneTarget - subSpend, 0),
+        hit: subSpend >= subMilestoneTarget,
+        label: subRange.label,
+        shortTag: subRange.shortTag
+      };
+    }
+
     const daysUntilDue = daysUntilDayOfMonth(cfg.dueDay);
     return {
       account,
@@ -1467,6 +1487,7 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
       nextMilestoneTarget,
       completedTiers,
       allMilestonesHit,
+      subMilestone,
       milestonePeriod,
       milestoneLabel: msRange.label,
       milestoneFrom: msRange.from,
@@ -1495,8 +1516,11 @@ function openCardModal(accountKey = '') {
   document.getElementById('cardDueDayInput').value = cfg.dueDay || '';
   document.getElementById('cardLimitInput').value = cfg.limit || '';
   const existingTargets = parseMilestoneTargets(cfg);
+  document.getElementById('cardPresetSelect').value = cfg.presetId || '';
   document.getElementById('cardMilestoneTargetInput').value = existingTargets.length ? existingTargets.join(', ') : '';
   document.getElementById('cardMilestonePeriodInput').value = cfg.milestonePeriod || 'annual_card';
+  document.getElementById('cardSubMilestoneTargetInput').value = cfg.subMilestoneTarget || '';
+  document.getElementById('cardSubMilestonePeriodInput').value = cfg.subMilestonePeriod || 'quarterly';
   document.getElementById('cardAnnivMonthInput').value = String(cfg.anniversaryMonth || 1);
   document.getElementById('cardDeleteBtn').style.display = accountKey ? 'inline-block' : 'none';
   document.getElementById('cardModal').classList.add('open');
@@ -1580,6 +1604,7 @@ function renderWallets(a) {
     let clickTo = '';
     let tierTicksHtml = '';
     let tierChipsHtml = '';
+    let subMsHtml = '';
 
     if (ccViewMode === 'all_time') {
       rightAmt = fmt(c.allTimeSpend);
@@ -1620,6 +1645,22 @@ function renderWallets(a) {
         rightMeta = `${c.milestoneTxCount} txn(s) • ${c.milestoneShortTag}`;
         barPct = c.milestoneSpend > 0 ? 6 : 0;
         footLeft = `${escapeHtml(c.milestoneLabel)} • Tap ⚙️ to set target(s)`;
+      }
+      if (c.subMilestone) {
+        const sm = c.subMilestone;
+        subMsHtml = `
+          <div class="cc-sub-ms">
+            <div class="cc-sub-ms-row">
+              <span>${escapeHtml(sm.label)} (${escapeHtml(sm.shortTag)})</span>
+              <span style="color:${sm.hit ? 'var(--green)' : 'var(--text)'};font-weight:600;">
+                ${sm.hit ? '✓ ' : ''}${fmt(sm.spend)} / ${fmtShortINR(sm.target)} (${Math.round(sm.pct)}%)
+              </span>
+            </div>
+            <div class="cc-bar-track" style="height:4px;">
+              <div class="cc-bar-fill" style="width:${Math.max(sm.pct, sm.spend > 0 ? 3 : 0).toFixed(1)}%;background:${sm.hit ? 'var(--green)' : c.brand.color};"></div>
+            </div>
+          </div>
+        `;
       }
     } else {
       // Billing Cycle mode
@@ -1671,6 +1712,7 @@ function renderWallets(a) {
           ${tierTicksHtml}
         </div>
         ${tierChipsHtml}
+        ${subMsHtml}
         <div class="cc-row-foot">
           <span>${footLeft}</span>
           <button class="cc-edit-btn" onclick="event.stopPropagation(); openCardModal('${escapeJs(c.account)}')">⚙️ ${c.hasNickname || c.dueDay || c.milestoneTarget ? 'Edit' : 'Setup'}</button>
@@ -2183,7 +2225,18 @@ document.addEventListener('DOMContentLoaded', () => {
     if (lastAnalytics) renderWallets(lastAnalytics);
   });
 
-  // Credit Card Due-Date & Milestone Modal
+  // Credit Card Due-Date & Milestone Modal + Known Card Preset auto-fill
+  document.getElementById('cardPresetSelect')?.addEventListener('change', (e) => {
+    const p = CARD_PRESETS[e.target.value];
+    if (!p) return;
+    const nickEl = document.getElementById('cardNicknameInput');
+    if (nickEl && (!nickEl.value.trim() || p.name !== 'Lifetime Free')) nickEl.value = p.name || nickEl.value;
+    document.getElementById('cardMilestoneTargetInput').value = (p.targets || []).join(', ');
+    document.getElementById('cardMilestonePeriodInput').value = p.period || 'annual_card';
+    document.getElementById('cardSubMilestoneTargetInput').value = p.subTarget || '';
+    document.getElementById('cardSubMilestonePeriodInput').value = p.subPeriod || 'quarterly';
+    showToast(`Applied ${p.name} milestone tiers — set your Renewal Month and Save!`);
+  });
   document.getElementById('addCardBtn').addEventListener('click', () => openCardModal(''));
   document.getElementById('cardCancelBtn').addEventListener('click', () => document.getElementById('cardModal').classList.remove('open'));
   document.getElementById('cardSaveBtn').addEventListener('click', () => {
@@ -2197,6 +2250,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const milestoneTargets = parseMilestoneTargetsStr(rawTargetsStr);
     const milestoneTarget = milestoneTargets[0] || 0;
     const milestonePeriod = document.getElementById('cardMilestonePeriodInput').value || 'annual_card';
+    const subMilestoneTarget = parseFloat(document.getElementById('cardSubMilestoneTargetInput').value) || 0;
+    const subMilestonePeriod = document.getElementById('cardSubMilestonePeriodInput').value || 'quarterly';
+    const presetId = document.getElementById('cardPresetSelect')?.value || '';
     const anniversaryMonth = parseInt(document.getElementById('cardAnnivMonthInput').value, 10) || 1;
     const { key: existingKey, cfg: existingCfg } = findCardConfig(acct);
     const last4 = acct.match(/(\d{4,5})\s*$/)?.[1];
@@ -2212,12 +2268,15 @@ document.addEventListener('DOMContentLoaded', () => {
     state.creditCards[acct] = {
       ...existingCfg,
       nickname,
+      presetId,
       stmtDay,
       dueDay,
       limit,
       milestoneTarget,
       milestoneTargets,
       milestonePeriod,
+      subMilestoneTarget,
+      subMilestonePeriod,
       anniversaryMonth,
       manualDates: true
     };
@@ -2430,8 +2489,25 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // =========================================================================
-// Multi-Milestone Helpers
+// Known Indian Credit Card Milestone Presets & Multi-Milestone Helpers
 // =========================================================================
+const CARD_PRESETS = {
+  regalia_gold: { name: 'Regalia Gold', targets: [400000, 500000, 750000], period: 'annual_card', subTarget: 150000, subPeriod: 'quarterly' },
+  tata_neu_inf: { name: 'Tata Neu Infinity', targets: [300000], period: 'annual_card', subTarget: 0, subPeriod: 'quarterly' },
+  dcb_metal: { name: 'Diners Club Black Metal', targets: [800000], period: 'annual_card', subTarget: 400000, subPeriod: 'quarterly' },
+  infinia: { name: 'Infinia', targets: [1000000], period: 'annual_card', subTarget: 0, subPeriod: 'quarterly' },
+  millennia: { name: 'Millennia', targets: [100000], period: 'annual_card', subTarget: 100000, subPeriod: 'quarterly' },
+  sbi_cashback: { name: 'SBI Cashback', targets: [200000], period: 'annual_card', subTarget: 100000, subPeriod: 'monthly' },
+  hsbc_live_plus: { name: 'HSBC Live+', targets: [200000], period: 'annual_card', subTarget: 10000, subPeriod: 'monthly' },
+  axis_atlas: { name: 'Axis Atlas', targets: [300000, 750000, 1500000], period: 'annual_card', subTarget: 0, subPeriod: 'quarterly' },
+  axis_airtel: { name: 'Axis Airtel', targets: [200000], period: 'annual_card', subTarget: 0, subPeriod: 'quarterly' },
+  amex_plat_travel: { name: 'AmEx Platinum Travel', targets: [190000, 400000], period: 'annual_card', subTarget: 0, subPeriod: 'quarterly' },
+  amex_mrcc: { name: 'AmEx MRCC', targets: [150000], period: 'annual_card', subTarget: 20000, subPeriod: 'monthly' },
+  bob_eterna: { name: 'BOBCARD Eterna', targets: [250000], period: 'annual_card', subTarget: 0, subPeriod: 'quarterly' },
+  icici_sapphiro: { name: 'ICICI Sapphiro', targets: [600000], period: 'annual_card', subTarget: 0, subPeriod: 'quarterly' },
+  ltf: { name: '', targets: [], period: 'annual_card', subTarget: 0, subPeriod: 'quarterly' }
+};
+
 function parseMilestoneTargetsStr(str) {
   return [...new Set(
     String(str || '')

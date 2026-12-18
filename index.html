@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" href="icon-192.png" />
   <title>SpendLens — Personal Spend & Wallet Tracker</title>
-  <link rel="stylesheet" href="styles.css?v=49" />
+  <link rel="stylesheet" href="styles.css?v=50" />
 </head>
 <body>
   <div class="app-shell">
@@ -631,17 +631,50 @@
         </div>
       </div>
       <div style="border-top:1px solid var(--border);margin:10px 0 12px;padding-top:10px;">
-        <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:8px;">🎯 Spend-Based Milestones / Fee Waiver (optional)</div>
+        <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:8px;">🎯 Spend-Based Milestones / Fee Waiver</div>
+        <div class="form-row">
+          <label>⚡ Auto-Fill Known Card Preset (optional)</label>
+          <select id="cardPresetSelect">
+            <option value="">— Custom / Select Card Preset —</option>
+            <option value="regalia_gold">HDFC Regalia Gold (₹4L/₹5L/₹7.5L yr + ₹1.5L/qtr)</option>
+            <option value="tata_neu_inf">HDFC Tata Neu Infinity (₹3L/yr waiver)</option>
+            <option value="dcb_metal">HDFC Diners Club Black Metal (₹8L/yr + ₹4L/qtr)</option>
+            <option value="infinia">HDFC Infinia (₹10L/yr waiver)</option>
+            <option value="millennia">HDFC Millennia (₹1L/yr + ₹1L/qtr)</option>
+            <option value="sbi_cashback">SBI Cashback (₹2L/yr waiver + ₹1L/mo cap)</option>
+            <option value="hsbc_live_plus">HSBC Live+ (₹2L/yr waiver + ₹10k/mo 10% cap)</option>
+            <option value="axis_atlas">Axis Atlas (₹3L / ₹7.5L / ₹15L tiers)</option>
+            <option value="axis_airtel">Axis Airtel (₹2L/yr waiver)</option>
+            <option value="amex_plat_travel">AmEx Platinum Travel (₹1.9L / ₹4L/yr)</option>
+            <option value="amex_mrcc">AmEx MRCC (₹1.5L/yr + ₹20k/mo)</option>
+            <option value="bob_eterna">BOBCARD Eterna (₹2.5L/yr waiver)</option>
+            <option value="icici_sapphiro">ICICI Sapphiro (₹6L/yr waiver)</option>
+            <option value="ltf">Lifetime Free (No milestone)</option>
+          </select>
+        </div>
         <div class="grid-2" style="margin-bottom:0;">
           <div class="form-row">
-            <label>Target(s) in ₹ (comma-separated for multiple)</label>
+            <label>Annual / Primary Target(s) (₹)</label>
             <input type="text" class="input" id="cardMilestoneTargetInput" placeholder="e.g. 400000, 500000, 750000" />
           </div>
           <div class="form-row">
-            <label>Milestone Period</label>
+            <label>Primary Period</label>
             <select id="cardMilestonePeriodInput">
               <option value="annual_card">Annual (Card Year)</option>
               <option value="annual_fy">Annual (Apr–Mar FY)</option>
+              <option value="quarterly">Quarterly</option>
+              <option value="monthly">Monthly / Cycle</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-2" style="margin-bottom:0;">
+          <div class="form-row">
+            <label>2nd Milestone (Qtr / Mo, ₹)</label>
+            <input type="number" class="input" id="cardSubMilestoneTargetInput" min="0" placeholder="Optional, e.g. 150000" />
+          </div>
+          <div class="form-row">
+            <label>2nd Milestone Period</label>
+            <select id="cardSubMilestonePeriodInput">
               <option value="quarterly">Quarterly</option>
               <option value="monthly">Monthly / Cycle</option>
             </select>
@@ -795,8 +828,8 @@
     </button>
   </nav>
 
-  <script src="engine.js?v=49"></script>
-  <script src="app.js?v=49"></script>
+  <script src="engine.js?v=50"></script>
+  <script src="app.js?v=50"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
