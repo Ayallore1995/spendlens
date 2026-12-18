@@ -2501,7 +2501,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('navBackBtn')?.addEventListener('click', () => goBack(false));
   window.addEventListener('popstate', () => goBack(true));
 
-  // Backup (strips secret sync token; uses text/plain for Android Web Share to prevent 0-byte files!)
+  // Backup (strips secret sync token; supports Capacitor native Filesystem+Share, Web Share, minified clipboard, and desktop download!)
   document.getElementById('exportBackupBtn').addEventListener('click', async () => {
     const safeBackup = {
       ownerName: state.ownerName,
@@ -2513,16 +2513,41 @@ document.addEventListener('DOMContentLoaded', () => {
       hiddenCards: state.hiddenCards,
       categoryColors: state.categoryColors
     };
-    const jsonStr = JSON.stringify(safeBackup, null, 2);
+    const jsonStr = JSON.stringify(safeBackup); // compact JSON saves ~50% size
     const kb = Math.max(1, Math.round(jsonStr.length / 1024));
     const fileName = `spendlens_backup_${new Date().toISOString().slice(0, 10)}.json`;
 
-    if (state.rawTransactions.length === 0) {
-      showToast('0 transactions in this app instance — nothing to export here!');
+    if (state.rawTransactions.length === 0 && Object.keys(state.creditCards || {}).length === 0) {
+      showToast('Nothing to export yet!');
       return;
     }
 
-    // 1. Mobile / Android only: share with text/plain MIME (Desktop goes straight to clean file download!)
+    // 1. Native Android APK (Capacitor Filesystem + Share — works for multi-MB files!)
+    const capFs = window.Capacitor?.Plugins?.Filesystem;
+    const capShare = window.Capacitor?.Plugins?.Share;
+    if (capFs && capShare) {
+      try {
+        showToast(`Preparing ${fileName} (${kb} KB)…`);
+        const written = await capFs.writeFile({
+          path: fileName,
+          data: jsonStr,
+          directory: 'CACHE',
+          encoding: 'utf8'
+        });
+        await capShare.share({
+          title: 'SpendLens Full Backup',
+          text: `SpendLens backup (${state.rawTransactions.length} txns, ${kb} KB)`,
+          url: written.uri,
+          dialogTitle: 'Save or Share SpendLens Backup'
+        });
+        return;
+      } catch (e) {
+        if (e && /cancel/i.test(String(e.message || e))) return;
+        console.warn('Capacitor file share err:', e);
+      }
+    }
+
+    // 2. Mobile browser Web Share API (text/plain avoids 0-byte bug)
     const isMobileUA = /Android|iPhone|iPad/i.test(navigator.userAgent);
     if (isMobileUA) {
       try {
@@ -2537,16 +2562,20 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    // 2. Fallback for WebView without file share: copy JSON directly to clipboard
-    if (/Android|iPhone|iPad/i.test(navigator.userAgent) && window.Capacitor) {
-      try {
-        await navigator.clipboard.writeText(jsonStr);
-        showToast(`Copied ${state.rawTransactions.length} txns (${kb} KB) to clipboard!`);
-        return;
-      } catch {}
+    // 3. Android WebView fallback (old APK without Filesystem plugin)
+    if (isMobileUA && window.Capacitor) {
+      if (kb <= 350) {
+        try {
+          await navigator.clipboard.writeText(jsonStr);
+          showToast(`Copied full backup (${kb} KB) to clipboard! Save in Notes/Keep, then tap Paste Backup after reinstalling.`);
+          return;
+        } catch {}
+      }
+      showToast(`Backup is ${kb} KB (too large for old APK WebView). Tap "📋 Copy Cards & Rules" to save your settings, or export from PC!`);
+      return;
     }
 
-    // 3. Desktop & standard mobile browsers: direct file download
+    // 4. Desktop & standard mobile browsers: direct file download
     const blob = new Blob([jsonStr], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -2555,6 +2584,58 @@ document.addEventListener('DOMContentLoaded', () => {
     a.click();
     a.remove();
     showToast(`Downloaded ${state.rawTransactions.length} txns (${kb} KB)!`);
+  });
+
+  // Lightweight Settings + Cards + Rules + Colors Backup (always < 20 KB — works on ANY Android WebView!)
+  document.getElementById('copySettingsBackupBtn')?.addEventListener('click', async () => {
+    const settingsOnly = {
+      _spendlensSettingsOnly: true,
+      ownerName: state.ownerName,
+      rules: state.rules,
+      merchantMemory: state.merchantMemory,
+      wallets: state.wallets,
+      creditCards: state.creditCards,
+      hiddenCards: state.hiddenCards,
+      categoryColors: state.categoryColors
+    };
+    const str = JSON.stringify(settingsOnly);
+    const kb = Math.max(1, Math.round(str.length / 1024));
+    try {
+      await navigator.clipboard.writeText(str);
+      showToast(`Copied Cards, Milestones, Colors & Rules (${kb} KB)! Save in Notes, then tap "📥 Paste Backup" after reinstalling.`);
+    } catch {
+      prompt('Copy this settings backup JSON:', str);
+    }
+  });
+
+  // 1-Tap Paste Backup JSON (restores either full backup or Settings/Cards/Rules backup!)
+  document.getElementById('pasteBackupBtn')?.addEventListener('click', async () => {
+    let raw = '';
+    try { raw = await navigator.clipboard.readText(); } catch {}
+    if (!raw || !raw.trim().startsWith('{')) {
+      raw = prompt('Paste your SpendLens backup JSON here:') || '';
+    }
+    if (!raw.trim()) return;
+    try {
+      const data = JSON.parse(raw.trim());
+      if (data.ownerName) state.ownerName = data.ownerName;
+      if (Array.isArray(data.rules) && data.rules.length) state.rules = data.rules;
+      if (data.merchantMemory) state.merchantMemory = { ...state.merchantMemory, ...data.merchantMemory };
+      if (Array.isArray(data.wallets) && data.wallets.length) state.wallets = data.wallets;
+      if (data.creditCards) state.creditCards = { ...state.creditCards, ...data.creditCards };
+      if (Array.isArray(data.hiddenCards)) state.hiddenCards = data.hiddenCards;
+      if (data.categoryColors) state.categoryColors = { ...state.categoryColors, ...data.categoryColors };
+      let added = 0;
+      if (Array.isArray(data.rawTransactions) && data.rawTransactions.length) {
+        const res = mergeRawTransactions(data.rawTransactions);
+        added = res.added;
+      }
+      saveState();
+      reclassifyAndRender();
+      showToast(added > 0 ? `Restored backup (+${added} txns, cards & rules)!` : 'Restored Cards, Milestones, Colors & Rules ✓');
+    } catch (err) {
+      showToast(`Invalid backup JSON: ${err.message || err}`);
+    }
   });
 
   document.getElementById('reclassifyAllBtn').addEventListener('click', () => {
