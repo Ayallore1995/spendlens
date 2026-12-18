@@ -1388,6 +1388,8 @@ function renderTransactions(scoped) {
   if (unsureBtn) unsureBtn.textContent = unsureCount > 0 ? `🤔 Unsure (${unsureCount})` : '🤔 Unsure';
 
   const filtered = scoped.filter(t => {
+    // Hide merged duplicates from All / Real Spends / Excluded — only show them under Flagged / Duplicates
+    if (t.duplicateOf && kindF !== 'DUPS') return false;
     if (kindF === 'SPEND' && !t.countsAsSpend) return false;
     if (kindF === 'UNSURE' && !(t.countsAsSpend && !t.duplicateOf && (t.needsReview || t.category === 'UNCATEGORIZED'))) return false;
     if (kindF === 'EXCLUDED' && t.countsAsSpend) return false;
