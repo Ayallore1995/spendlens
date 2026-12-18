@@ -1712,7 +1712,10 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
       ((Date.now() - Date.parse(cfg.lastStmtEmailDate)) / 86400000) <= 32
     );
     const statementGenerated = hasRecentStmtEmail || inPostStmtWindow;
-    const hasGeneratedUnpaidBill = !!(cfg.dueDay && statementGenerated && paidAmount <= 0 && (billedSpend > 0 || (cfg.lastStatementDue || 0) > 0));
+    const cycleKey = cycleRange ? cycleRange.from : new Date().toISOString().slice(0, 7);
+    const markedPaidThisCycle = cfg.markedPaidCycle === cycleKey;
+    const isPaid = paidAmount > 0 || markedPaidThisCycle;
+    const hasGeneratedUnpaidBill = !!(cfg.dueDay && statementGenerated && !isPaid && billedSpend > 0);
 
     return {
       account,
@@ -1725,6 +1728,7 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
       limit: cfg.limit || 0,
       lastStatementDue: cfg.lastStatementDue || 0,
       lastDueDate: cfg.lastDueDate || '',
+      cycleKey,
       statementGenerated,
       hasGeneratedUnpaidBill,
       cycleLabel: cycleRange ? cycleRange.label : (document.getElementById('periodLabel')?.textContent || 'Selected Period'),
@@ -1751,11 +1755,20 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
       nextTierPct,
       milestoneRemaining,
       paidAmount,
-      paidThisPeriod: paidAmount > 0,
+      paidThisPeriod: isPaid,
       txCount,
       daysUntilDue
     };
   });
+}
+
+function markCardPaid(accountKey, cycleKey) {
+  const { key, cfg } = findCardConfig(accountKey);
+  state.creditCards[key] = { ...cfg, markedPaidCycle: cycleKey };
+  saveState();
+  renderAll();
+  scheduleAndCheckCardAlerts();
+  showToast(`Marked ${cfg.nickname || accountKey} paid for this cycle ✓`);
 }
 
 function openCardModal(accountKey = '') {
@@ -1969,7 +1982,10 @@ function renderWallets(a) {
         ${subMsHtml}
         <div class="cc-row-foot">
           <span>${footLeft}</span>
-          <button class="cc-edit-btn" onclick="event.stopPropagation(); openCardModal('${escapeJs(c.account)}')">⚙️ ${c.hasNickname || c.dueDay || c.milestoneTarget ? 'Edit' : 'Setup'}</button>
+          <div style="display:flex;gap:5px;align-items:center;">
+            ${ccViewMode === 'cycle' && ccPeriodOffset === 0 && c.hasGeneratedUnpaidBill ? `<button class="cc-edit-btn" style="color:var(--green);" onclick="event.stopPropagation(); markCardPaid('${escapeJs(c.account)}','${escapeJs(c.cycleKey)}')">✓ Paid</button>` : ''}
+            <button class="cc-edit-btn" onclick="event.stopPropagation(); openCardModal('${escapeJs(c.account)}')">⚙️ ${c.hasNickname || c.dueDay || c.milestoneTarget ? 'Edit' : 'Setup'}</button>
+          </div>
         </div>
       </div>
     `;
