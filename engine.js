@@ -19,6 +19,7 @@ const SpendEngine = (() => {
     'FAMILY & SPLITWISE',
     'SHOPPING',
     'CAB / AUTO / COMMUTE',
+    'FUEL',
     'PLANE / BUS / TRAIN',
     'HEALTH',
     'HOUSE BILLS',
@@ -73,8 +74,9 @@ const SpendEngine = (() => {
 
     // Tolls, Fuel & Local Commute (fixes Axio marking FASTag as EXPENSE=No and Filling stations as UNKNOWN)
     { id: 'r_fastag', name: 'FASTag & Tolls', matchField: 'place', pattern: 'TOLLPLAZA|TOLL|FASTAG|NHAI|IHMCL|NETC|ELECTRONICCITYPHASE', isRegex: true, actionKind: 'expense', category: 'CAB / AUTO / COMMUTE', priority: 88 },
+    { id: 'r_fuel', name: 'Fuel & Petrol Stations', matchField: 'place', pattern: 'PETROL|DIESEL|FUEL|FILLING|CNG|SHRESHTHA|HPCL|BPCL|IOCL|INDIAN OIL|BHARAT PETROLEUM|HINDUSTAN PETROLEUM|SHELL|NAYARA|JIO-BP', isRegex: true, actionKind: 'expense', category: 'FUEL', priority: 86 },
     { id: 'r_intercity_travel', name: 'Planes, Buses & Trains', matchField: 'place', pattern: 'INDIGO|AIR INDIA|VISTARA|AKASA|SPICEJET|AIRLINES|REDBUS|ABHIBUS|IRCTC|RAILWAY|MAKEMYTRIP|GOIBIBO|CLEARTRIP|IXIGO|EASEMYTRIP|YATRA|KSRTC|VRL', isRegex: true, actionKind: 'expense', category: 'PLANE / BUS / TRAIN', priority: 84 },
-    { id: 'r_commute', name: 'Cabs, Autos, Fuel & Metro', matchField: 'place', pattern: 'UBER|OLA|RAPIDO|NAMMA YATRI|BLUSMART|BMRCL|BMTC|METRO|PETROL|FUEL|FILLING|CNG|SHRESHTHA|HPCL|BPCL|IOCL', isRegex: true, actionKind: 'expense', category: 'CAB / AUTO / COMMUTE', priority: 80 },
+    { id: 'r_commute', name: 'Cabs, Autos & Metro', matchField: 'place', pattern: 'UBER|OLA|RAPIDO|NAMMA YATRI|BLUSMART|BMRCL|BMTC|METRO', isRegex: true, actionKind: 'expense', category: 'CAB / AUTO / COMMUTE', priority: 80 },
 
     // Health
     { id: 'r_health', name: 'Health & Clinics', matchField: 'place', pattern: 'HEALTH SYS|HOSPITAL|PHARMACY|PHARMA|APOLLO|1MG|PHARMEASY|MEDPLUS|NETMEDS|PRACTO|CLINIC|DIAGNOSTIC', isRegex: true, actionKind: 'expense', category: 'HEALTH', priority: 80 },
@@ -121,7 +123,7 @@ const SpendEngine = (() => {
       'TRAVEL': 'CAB / AUTO / COMMUTE',
       'CAB / AUTO / COMMUTE': 'CAB / AUTO / COMMUTE',
       'CAR': 'CAB / AUTO / COMMUTE',
-      'FUEL': 'CAB / AUTO / COMMUTE',
+      'FUEL': 'FUEL',
       'HEALTH': 'HEALTH',
       'HOUSE BILLS': 'HOUSE BILLS',
       'BILLS': 'BILLS & UTILITIES',
@@ -950,7 +952,7 @@ const SpendEngine = (() => {
         continue;
       }
 
-      // 1i. Default debit handling (and wallet fallback category if no rule matched)
+      // 1i. Default debit handling + semi-smart categorization + Unsure/Review flagging
       if (!tx.walletId) {
         tx.kind = 'expense';
         tx.category = normalizeCategory(tx.axioCategory);
@@ -958,9 +960,42 @@ const SpendEngine = (() => {
           /upi|@/i.test(`${tx.place} ${tx.note} ${tx.account}`) ||
           !/debit card/i.test(tx.account)
         );
-        if (tx.category === 'UNCATEGORIZED' && tx.amount > 0 && tx.amount < 500 && isLikelyUpi) {
+        const hayAll = `${placeUpper} ${(tx.note || '').toUpperCase()}`;
+
+        // Exact ₹2,000 multiple via Amazon / GPay -> likely FASTag recharge (flagged for quick confirm)
+        if (tx.category === 'UNCATEGORIZED' && tx.amount > 0 && tx.amount % 2000 === 0 && tx.amount <= 6000 &&
+            /(AMAZON|GPAY|GOOGLE PAY|FASTAG)/i.test(hayAll)) {
           tx.category = 'CAB / AUTO / COMMUTE';
-          tx.kindReason = 'Auto-rule: Unspecified UPI < ₹500 (Cab/Auto)';
+          tx.needsReview = true;
+          tx.kindReason = 'Guessed: ₹2k FASTag chunk (tap to confirm)';
+          tx.flags.push('Unsure — confirm');
+        } else if (tx.category === 'UNCATEGORIZED') {
+          // Semi-smart keyword heuristics (marked needsReview so user can confirm/remember in 1 tap!)
+          let guessed = null;
+          if (/(MEDICAL|MEDS|DR |DOCTOR|CLINIC|LAB|SCAN|DENTAL|OPTICAL|HEALTH)/i.test(hayAll)) guessed = 'HEALTH';
+          else if (/(PETROL|DIESEL|PUMP|FUEL|HPCL|BPCL|IOCL|SHELL|AUTO CARE|SERVICE CENTER)/i.test(hayAll)) guessed = 'FUEL';
+          else if (/(CAFE|TEA|CHAI|BAKERY|SWEETS|JUICE|SNACK|HOTEL|MESS|TIFFIN|DHABA|RESTRO|FOOD|KITCHEN|BISTRO|CAKE|ICE CREAM)/i.test(hayAll)) guessed = 'RESTAURANTS & DINING';
+          else if (/(MART|PROVISION|STORE|DAIRY|MILK|VEG|FRUIT|MEAT|FISH|CHICKEN|EGG|GROCER|BAZAAR|ORGANIC)/i.test(hayAll)) guessed = 'GROCERIES';
+          else if (/(SALON|BARBER|SPA|GROOM|BEAUTY|PARLOUR|COSMETIC)/i.test(hayAll)) guessed = 'PERSONAL CARE';
+          else if (/(PARKING|METRO|AUTO|CAB|TAXI|TOLL|TRAVEL|TOURS)/i.test(hayAll)) guessed = 'CAB / AUTO / COMMUTE';
+          else if (/(INTERNET|FIBER|WIFI|MOBILE|RECHARGE|DTH|WATER|GAS|POWER|ELECTRIC|BROADBAND)/i.test(hayAll)) guessed = 'BILLS & UTILITIES';
+          else if (/(BOOK|STATIONERY|PRINT|XEROX|COURSE|ACADEMY|SCHOOL|COLLEGE)/i.test(hayAll)) guessed = 'EDUCATION';
+          else if (/(GIFT|FLOWER|BOUQUET|FLORIST)/i.test(hayAll)) guessed = 'GIFTS';
+          else if (/(MOVIE|CINEMA|THEATRE|TICKET|GAME|PLAY|BOWL|CLUB|LOUNGE)/i.test(hayAll)) guessed = 'ENTERTAINMENT';
+          else if (tx.amount > 0 && tx.amount < 200 && isLikelyUpi) guessed = 'CAB / AUTO / COMMUTE';
+
+          if (guessed) {
+            tx.category = guessed;
+            tx.needsReview = true;
+            tx.kindReason = (tx.amount < 200 && isLikelyUpi && guessed === 'CAB / AUTO / COMMUTE')
+              ? 'Auto-guess: Unspecified UPI < ₹200 (Cab/Auto)'
+              : `Smart guess: ${guessed} (tap to confirm)`;
+            tx.flags.push('Unsure — confirm');
+          } else {
+            tx.needsReview = true;
+            tx.kindReason = tx.source === 'axio' ? 'From Axio (needs category)' : `${tx.bank} email (needs category)`;
+            tx.flags.push('Unsure — confirm');
+          }
         } else {
           tx.kindReason = tx.source === 'axio' ? 'From Axio' : `${tx.bank} email`;
         }
@@ -1484,15 +1519,15 @@ const SpendEngine = (() => {
       }
     }
 
-    // 3. Uncategorized cleanup (clickable)
-    const uncat = ctx.spends.filter(t => t.category === 'UNCATEGORIZED');
-    if (uncat.length > 0) {
-      const uncatAmt = uncat.reduce((s, t) => s + t.amount, 0);
+    // 3. Unsure / Needs Review cleanup (clickable — includes smart guesses + uncategorized!)
+    const unsure = ctx.spends.filter(t => t.needsReview || t.category === 'UNCATEGORIZED');
+    if (unsure.length > 0) {
+      const unsureAmt = unsure.reduce((s, t) => s + t.amount, 0);
       recs.push({
         type: 'action',
-        action: 'uncat',
-        title: `${uncat.length} uncategorized spend${uncat.length === 1 ? '' : 's'} (${fmtINR(uncatAmt)})`,
-        detail: `Tap to open UNCATEGORIZED transactions — edit once with "Remember for this merchant" to auto-classify going forward.`
+        action: 'unsure',
+        title: `🤔 ${unsure.length} spend${unsure.length === 1 ? '' : 's'} need your quick check (${fmtINR(unsureAmt)})`,
+        detail: `Tap to review transactions SpendLens guessed or couldn't categorize — confirm once with "Remember" so it learns!`
       });
     }
 

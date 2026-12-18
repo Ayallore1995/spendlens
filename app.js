@@ -26,6 +26,7 @@ const DEFAULT_CATEGORY_COLORS = {
   'FAMILY & SPLITWISE': '#ec4899',
   'SHOPPING': '#a855f7',
   'CAB / AUTO / COMMUTE': '#eab308',
+  'FUEL': '#d97706',
   'PLANE / BUS / TRAIN': '#0ea5e9',
   'HEALTH': '#14b8a6',
   'HOUSE BILLS': '#6366f1',
@@ -47,6 +48,7 @@ const CATEGORY_ICONS = {
   'FAMILY & SPLITWISE': '👥',
   'SHOPPING': '🛍️',
   'CAB / AUTO / COMMUTE': '🚕',
+  'FUEL': '⛽',
   'PLANE / BUS / TRAIN': '✈️',
   'HEALTH': '🏥',
   'HOUSE BILLS': '🏠',
@@ -1025,8 +1027,8 @@ function renderOverview(scoped, a) {
   document.getElementById('recCountBadge').textContent = String(allRecs.length);
   document.getElementById('recList').innerHTML = allRecs.length
     ? allRecs.map(r => {
-        const clickAttr = r.action === 'uncat'
-          ? `style="cursor:pointer;" onclick="closeInsights(); filterByCategory('UNCATEGORIZED')"`
+        const clickAttr = (r.action === 'uncat' || r.action === 'unsure')
+          ? `style="cursor:pointer;" onclick="closeInsights(); filterByUnsure()"`
           : r.action === 'wallets'
             ? `style="cursor:pointer;" onclick="closeInsights(); switchTab('wallets')"`
             : '';
@@ -1080,6 +1082,17 @@ function renderOverview(scoped, a) {
 
 function closeInsights() {
   document.getElementById('insightsModal').classList.remove('open');
+}
+
+function filterByUnsure() {
+  pushNavHistory();
+  document.getElementById('searchInput').value = '';
+  document.getElementById('categoryFilter').value = 'ALL';
+  document.getElementById('bankFilter').value = 'ALL';
+  document.getElementById('kindFilter').value = 'UNSURE';
+  document.querySelectorAll('#quickChips .chip').forEach(c => c.classList.toggle('active', c.dataset.chip === 'UNSURE'));
+  switchTab('transactions', { skipHistory: true });
+  renderTransactions(getScopedTransactions());
 }
 
 function filterByCategory(cat) {
@@ -1370,11 +1383,16 @@ function renderTransactions(scoped) {
   const amtF = document.getElementById('amountFilter').value;
   const sortF = document.getElementById('txSort').value;
 
+  const unsureCount = scoped.filter(t => !t.duplicateOf && t.countsAsSpend && (t.needsReview || t.category === 'UNCATEGORIZED')).length;
+  const unsureBtn = document.getElementById('unsureChipBtn');
+  if (unsureBtn) unsureBtn.textContent = unsureCount > 0 ? `🤔 Unsure (${unsureCount})` : '🤔 Unsure';
+
   const filtered = scoped.filter(t => {
     if (kindF === 'SPEND' && !t.countsAsSpend) return false;
+    if (kindF === 'UNSURE' && !(t.countsAsSpend && !t.duplicateOf && (t.needsReview || t.category === 'UNCATEGORIZED'))) return false;
     if (kindF === 'EXCLUDED' && t.countsAsSpend) return false;
     if (kindF === 'DUPS' && !(t.duplicateOf || t.flags.length > 0)) return false;
-    if (!['ALL', 'SPEND', 'EXCLUDED', 'DUPS'].includes(kindF) && t.kind !== kindF) return false;
+    if (!['ALL', 'SPEND', 'UNSURE', 'EXCLUDED', 'DUPS'].includes(kindF) && t.kind !== kindF) return false;
     if (catF !== 'ALL' && t.category !== catF) return false;
     if (bankF !== 'ALL' && t.bank !== bankF) return false;
     if (sourceF !== 'ALL' && !t.sources.includes(sourceF)) return false;
