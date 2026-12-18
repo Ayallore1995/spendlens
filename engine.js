@@ -21,6 +21,7 @@ const SpendEngine = (() => {
     'CAB / AUTO / COMMUTE',
     'FUEL',
     'PLANE / BUS / TRAIN',
+    'HOTELS & STAYS',
     'HEALTH',
     'HOUSE BILLS',
     'BILLS & UTILITIES',
@@ -75,7 +76,8 @@ const SpendEngine = (() => {
     // Tolls, Fuel & Local Commute (fixes Axio marking FASTag as EXPENSE=No and Filling stations as UNKNOWN)
     { id: 'r_fastag', name: 'FASTag & Tolls', matchField: 'place', pattern: 'TOLLPLAZA|TOLL|FASTAG|NHAI|IHMCL|NETC|ELECTRONICCITYPHASE', isRegex: true, actionKind: 'expense', category: 'CAB / AUTO / COMMUTE', priority: 88 },
     { id: 'r_fuel', name: 'Fuel & Petrol Stations', matchField: 'place', pattern: 'PETROL|DIESEL|FUEL|FILLING|CNG|SHRESHTHA|HPCL|BPCL|IOCL|INDIAN OIL|BHARAT PETROLEUM|HINDUSTAN PETROLEUM|SHELL|NAYARA|JIO-BP', isRegex: true, actionKind: 'expense', category: 'FUEL', priority: 86 },
-    { id: 'r_intercity_travel', name: 'Planes, Buses & Trains', matchField: 'place', pattern: 'INDIGO|AIR INDIA|VISTARA|AKASA|SPICEJET|AIRLINES|REDBUS|ABHIBUS|IRCTC|RAILWAY|MAKEMYTRIP|GOIBIBO|CLEARTRIP|IXIGO|EASEMYTRIP|YATRA|KSRTC|VRL', isRegex: true, actionKind: 'expense', category: 'PLANE / BUS / TRAIN', priority: 84 },
+    { id: 'r_hotels', name: 'Hotels & Stays (MMT, Airbnb, Resorts)', matchField: 'place', pattern: 'MAKEMYTRIP|MMT|AIRBNB|AGODA|BOOKING\\.COM|OYO|TREEBO|MARRIOTT|HYATT|TAJ |ITC HOTEL|NOVOTEL|RADISSON|IBIS|RESORT|STAYVISTA|HOSTELWORLD', isRegex: true, actionKind: 'expense', category: 'HOTELS & STAYS', priority: 85 },
+    { id: 'r_intercity_travel', name: 'Planes, Buses & Trains', matchField: 'place', pattern: 'INDIGO|AIR INDIA|VISTARA|AKASA|SPICEJET|AIRLINES|REDBUS|ABHIBUS|IRCTC|RAILWAY|GOIBIBO|CLEARTRIP|IXIGO|EASEMYTRIP|YATRA|KSRTC|VRL', isRegex: true, actionKind: 'expense', category: 'PLANE / BUS / TRAIN', priority: 84 },
     { id: 'r_commute', name: 'Cabs, Autos & Metro', matchField: 'place', pattern: 'UBER|OLA|RAPIDO|NAMMA YATRI|BLUSMART|BMRCL|BMTC|METRO', isRegex: true, actionKind: 'expense', category: 'CAB / AUTO / COMMUTE', priority: 80 },
 
     // Health
@@ -1245,6 +1247,18 @@ const SpendEngine = (() => {
           tx.place = 'GYFTR — SWIGGY MONEY';
           tx.merchantKey = tx.place;
           tx.kindReason = 'Paired with immediate Swiggy Money spend';
+          continue;
+        }
+        // 4. Followed within 2 hours on the same day by a Hotel/MMT balance payment (e.g. MMT GyFTR voucher + balance on card!)
+        const nearHotel = list.find(h => !h.duplicateOf && h.id !== tx.id && h.date === tx.date &&
+          h.category === 'HOTELS & STAYS' && (toMins(h.time) - txM) >= 0 && (toMins(h.time) - txM) <= 120);
+        if (nearHotel) {
+          tx.kind = 'expense';
+          tx.walletId = null;
+          tx.category = 'HOTELS & STAYS';
+          tx.place = `GYFTR — ${nearHotel.merchantKey || 'HOTELS'}`;
+          tx.merchantKey = tx.place;
+          tx.kindReason = `One-time hotel voucher (paired with ${nearHotel.place})`;
           continue;
         }
       }
