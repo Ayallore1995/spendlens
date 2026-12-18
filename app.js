@@ -434,6 +434,13 @@ async function runLiveGmailSync(silent = false, resume = false) {
     if (!silent || totalAdded > 0) {
       showToast(`${syncAbortFlag ? 'Sync paused' : 'Gmail Synced'}! +${totalAdded} new • ${totalSkipped} already in app${totalIgnored ? ` • ${totalIgnored} ignored` : ''}`);
     }
+    if (totalAdded > 0) {
+      const prefs = getNotifPrefs();
+      if (prefs.enabled && prefs.sync) {
+        sendLocalNotification('SpendLens Synced', `+${totalAdded} new transaction${totalAdded === 1 ? '' : 's'} pulled from Gmail.`);
+      }
+      scheduleAndCheckCardAlerts();
+    }
   } catch (err) {
     populateSyncConfigUI();
     showToast(`Sync paused (${err.message}) — tap Resume Sync to continue!`);
@@ -1417,16 +1424,22 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
       allCardTx.filter(t => t.drcr === 'DR' && t.kind !== 'verification' && t.date).map(t => t.date.slice(0, 7))
     );
 
-    // Spend-based milestone progress
+    // Spend-based milestone progress (supports single or multiple tiers, e.g. [400000, 500000, 750000])
     const milestonePeriod = cfg.milestonePeriod || 'annual_card';
     const annivMonth = cfg.anniversaryMonth || 1;
     const msRange = getMilestoneRange(milestonePeriod, annivMonth, cfg.stmtDay, offset);
     const msTx = allCardTx.filter(t => t.date >= msRange.from && t.date <= msRange.to);
     const milestoneSpend = sumNetBilled(msTx);
     const milestoneTxCount = msTx.filter(t => t.drcr === 'DR' && t.kind !== 'verification').length;
-    const milestoneTarget = cfg.milestoneTarget || 0;
-    const milestonePct = milestoneTarget > 0 ? Math.min((milestoneSpend / milestoneTarget) * 100, 100) : 0;
-    const milestoneRemaining = milestoneTarget > 0 ? Math.max(milestoneTarget - milestoneSpend, 0) : 0;
+    const milestoneTargets = parseMilestoneTargets(cfg);
+    const maxMilestoneTarget = milestoneTargets.length ? milestoneTargets[milestoneTargets.length - 1] : 0;
+    const completedTiers = milestoneTargets.filter(t => milestoneSpend >= t).length;
+    const nextMilestoneTarget = milestoneTargets.find(t => milestoneSpend < t) || maxMilestoneTarget;
+    const milestoneTarget = nextMilestoneTarget;
+    const milestonePct = maxMilestoneTarget > 0 ? Math.min((milestoneSpend / maxMilestoneTarget) * 100, 100) : 0;
+    const nextTierPct = nextMilestoneTarget > 0 ? Math.min((milestoneSpend / nextMilestoneTarget) * 100, 100) : 0;
+    const milestoneRemaining = nextMilestoneTarget > 0 ? Math.max(nextMilestoneTarget - milestoneSpend, 0) : 0;
+    const allMilestonesHit = milestoneTargets.length > 0 && completedTiers === milestoneTargets.length;
 
     const daysUntilDue = daysUntilDayOfMonth(cfg.dueDay);
     return {
@@ -1449,12 +1462,18 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
       milestoneSpend,
       milestoneTxCount,
       milestoneTarget,
+      milestoneTargets,
+      maxMilestoneTarget,
+      nextMilestoneTarget,
+      completedTiers,
+      allMilestonesHit,
       milestonePeriod,
       milestoneLabel: msRange.label,
       milestoneFrom: msRange.from,
       milestoneTo: msRange.to,
       milestoneShortTag: msRange.shortTag,
       milestonePct,
+      nextTierPct,
       milestoneRemaining,
       paidAmount,
       paidThisPeriod: paidAmount > 0,
@@ -1475,7 +1494,8 @@ function openCardModal(accountKey = '') {
   document.getElementById('cardStmtDayInput').value = cfg.stmtDay || '';
   document.getElementById('cardDueDayInput').value = cfg.dueDay || '';
   document.getElementById('cardLimitInput').value = cfg.limit || '';
-  document.getElementById('cardMilestoneTargetInput').value = cfg.milestoneTarget || '';
+  const existingTargets = parseMilestoneTargets(cfg);
+  document.getElementById('cardMilestoneTargetInput').value = existingTargets.length ? existingTargets.join(', ') : '';
   document.getElementById('cardMilestonePeriodInput').value = cfg.milestonePeriod || 'annual_card';
   document.getElementById('cardAnnivMonthInput').value = String(cfg.anniversaryMonth || 1);
   document.getElementById('cardDeleteBtn').style.display = accountKey ? 'inline-block' : 'none';
@@ -1558,6 +1578,8 @@ function renderWallets(a) {
 
     let clickFrom = '';
     let clickTo = '';
+    let tierTicksHtml = '';
+    let tierChipsHtml = '';
 
     if (ccViewMode === 'all_time') {
       rightAmt = fmt(c.allTimeSpend);
@@ -1568,19 +1590,36 @@ function renderWallets(a) {
       rightAmt = fmt(c.milestoneSpend);
       clickFrom = c.milestoneFrom;
       clickTo = c.milestoneTo;
-      if (c.milestoneTarget > 0) {
-        rightMeta = `${Math.round(c.milestonePct)}% of ${fmt(c.milestoneTarget)} (${c.milestoneTxCount})`;
+      if (c.milestoneTargets.length > 0) {
+        const hasMulti = c.milestoneTargets.length > 1;
+        rightMeta = hasMulti
+          ? `${c.completedTiers}/${c.milestoneTargets.length} hit • ${Math.round(c.milestonePct)}% of ${fmtShortINR(c.maxMilestoneTarget)}`
+          : `${Math.round(c.milestonePct)}% of ${fmt(c.maxMilestoneTarget)} (${c.milestoneTxCount})`;
         barPct = Math.max(c.milestonePct, c.milestoneSpend > 0 ? 3 : 0);
-        if (c.milestoneRemaining === 0) {
+
+        if (hasMulti) {
+          tierTicksHtml = c.milestoneTargets.slice(0, -1).map(t => {
+            const leftPct = Math.min(Math.max((t / c.maxMilestoneTarget) * 100, 2), 98);
+            return `<span class="cc-tier-tick" style="left:${leftPct.toFixed(1)}%;"></span>`;
+          }).join('');
+          tierChipsHtml = `<div class="cc-tier-chips">${c.milestoneTargets.map(t => {
+            const hit = c.milestoneSpend >= t;
+            const isNext = !hit && t === c.nextMilestoneTarget;
+            return `<span class="cc-tier-chip ${hit ? 'hit' : isNext ? 'next' : ''}">${hit ? '✓ ' : ''}${fmtShortINR(t)}</span>`;
+          }).join('')}</div>`;
+        }
+
+        if (c.allMilestonesHit) {
           barColor = 'var(--green)';
-          footLeft = `<span style="color:var(--green);font-weight:600;">🎯 Target hit!</span> • ${escapeHtml(c.milestoneLabel)}`;
+          footLeft = `<span style="color:var(--green);font-weight:600;">🎯 ${hasMulti ? `All ${c.milestoneTargets.length} milestones hit!` : 'Target hit!'}</span> • ${escapeHtml(c.milestoneLabel)}`;
         } else {
-          footLeft = `${fmt(c.milestoneRemaining)} left • ${escapeHtml(c.milestoneLabel)}`;
+          const nextLbl = hasMulti ? ` to ${fmtShortINR(c.nextMilestoneTarget)}` : '';
+          footLeft = `${fmt(c.milestoneRemaining)} left${nextLbl} • ${escapeHtml(c.milestoneLabel)}`;
         }
       } else {
         rightMeta = `${c.milestoneTxCount} txn(s) • ${c.milestoneShortTag}`;
         barPct = c.milestoneSpend > 0 ? 6 : 0;
-        footLeft = `${escapeHtml(c.milestoneLabel)} • Tap ⚙️ to set target`;
+        footLeft = `${escapeHtml(c.milestoneLabel)} • Tap ⚙️ to set target(s)`;
       }
     } else {
       // Billing Cycle mode
@@ -1629,7 +1668,9 @@ function renderWallets(a) {
         </div>
         <div class="cc-bar-track">
           <div class="cc-bar-fill" style="width:${barPct.toFixed(1)}%;background:${barColor};"></div>
+          ${tierTicksHtml}
         </div>
+        ${tierChipsHtml}
         <div class="cc-row-foot">
           <span>${footLeft}</span>
           <button class="cc-edit-btn" onclick="event.stopPropagation(); openCardModal('${escapeJs(c.account)}')">⚙️ ${c.hasNickname || c.dueDay || c.milestoneTarget ? 'Edit' : 'Setup'}</button>
@@ -2152,7 +2193,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const stmtDay = parseInt(document.getElementById('cardStmtDayInput').value, 10) || null;
     const dueDay = parseInt(document.getElementById('cardDueDayInput').value, 10) || null;
     const limit = parseFloat(document.getElementById('cardLimitInput').value) || 0;
-    const milestoneTarget = parseFloat(document.getElementById('cardMilestoneTargetInput').value) || 0;
+    const rawTargetsStr = document.getElementById('cardMilestoneTargetInput').value || '';
+    const milestoneTargets = parseMilestoneTargetsStr(rawTargetsStr);
+    const milestoneTarget = milestoneTargets[0] || 0;
     const milestonePeriod = document.getElementById('cardMilestonePeriodInput').value || 'annual_card';
     const anniversaryMonth = parseInt(document.getElementById('cardAnnivMonthInput').value, 10) || 1;
     const { key: existingKey, cfg: existingCfg } = findCardConfig(acct);
@@ -2173,6 +2216,7 @@ document.addEventListener('DOMContentLoaded', () => {
       dueDay,
       limit,
       milestoneTarget,
+      milestoneTargets,
       milestonePeriod,
       anniversaryMonth,
       manualDates: true
@@ -2180,6 +2224,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('cardModal').classList.remove('open');
     saveState();
     renderAll();
+    scheduleAndCheckCardAlerts();
     showToast(`Saved settings for ${nickname || acct}!`);
   });
   document.getElementById('cardDeleteBtn').addEventListener('click', () => {
@@ -2377,8 +2422,232 @@ document.addEventListener('DOMContentLoaded', () => {
   localStorage.removeItem('spendlens_gemini_key');
   localStorage.removeItem('spendlens_ai_chat');
 
+  // Local System Tray Notifications
+  initNotificationsUI();
+
   loadState();
+  setTimeout(() => scheduleAndCheckCardAlerts(), 1200);
 });
+
+// =========================================================================
+// Multi-Milestone Helpers
+// =========================================================================
+function parseMilestoneTargetsStr(str) {
+  return [...new Set(
+    String(str || '')
+      .split(/[,;\s]+/)
+      .map(s => parseFloat(s.replace(/[₹,]/g, '').trim()))
+      .filter(n => Number.isFinite(n) && n > 0)
+  )].sort((a, b) => a - b);
+}
+
+function parseMilestoneTargets(cfg) {
+  if (!cfg) return [];
+  if (Array.isArray(cfg.milestoneTargets) && cfg.milestoneTargets.length) {
+    return [...new Set(cfg.milestoneTargets.map(Number).filter(n => Number.isFinite(n) && n > 0))].sort((a, b) => a - b);
+  }
+  if (cfg.milestoneTarget && Number(cfg.milestoneTarget) > 0) return [Number(cfg.milestoneTarget)];
+  return [];
+}
+
+function fmtShortINR(n) {
+  if (n >= 100000) {
+    const l = n / 100000;
+    return `₹${Number.isInteger(l) ? l : l.toFixed(1).replace(/\.0$/, '')}L`;
+  }
+  if (n >= 1000) {
+    const k = n / 1000;
+    return `₹${Number.isInteger(k) ? k : k.toFixed(1).replace(/\.0$/, '')}k`;
+  }
+  return SpendEngine.fmtINR(n);
+}
+
+// =========================================================================
+// Local System Tray Notifications (Android Capacitor + Desktop Web API)
+// =========================================================================
+const NOTIF_PREFS_KEY = 'spendlens_notif_prefs';
+const NOTIF_FIRED_KEY = 'spendlens_notif_fired';
+
+function getNotifPrefs() {
+  try {
+    return { enabled: false, due: true, milestone: true, sync: true, ...(JSON.parse(localStorage.getItem(NOTIF_PREFS_KEY) || '{}')) };
+  } catch {
+    return { enabled: false, due: true, milestone: true, sync: true };
+  }
+}
+
+function saveNotifPrefs(prefs) {
+  localStorage.setItem(NOTIF_PREFS_KEY, JSON.stringify(prefs));
+  updateNotifBadgeUI();
+}
+
+function updateNotifBadgeUI() {
+  const prefs = getNotifPrefs();
+  const badge = document.getElementById('notifStatusBadge');
+  const btn = document.getElementById('enableNotifBtn');
+  if (badge) {
+    badge.textContent = prefs.enabled ? 'Active ✓' : 'Off';
+    badge.className = prefs.enabled ? 'kpi-badge badge-green' : 'kpi-badge badge-muted';
+  }
+  if (btn) btn.textContent = prefs.enabled ? '🔕 Pause Notifications' : '🔔 Enable Notifications';
+  const dueEl = document.getElementById('notifDueCheck');
+  const msEl = document.getElementById('notifMilestoneCheck');
+  const syEl = document.getElementById('notifSyncCheck');
+  if (dueEl) dueEl.checked = prefs.due !== false;
+  if (msEl) msEl.checked = prefs.milestone !== false;
+  if (syEl) syEl.checked = prefs.sync !== false;
+}
+
+async function requestNotifPermission() {
+  const capNotif = window.Capacitor?.Plugins?.LocalNotifications;
+  if (capNotif) {
+    try {
+      const perm = await capNotif.requestPermissions();
+      return perm?.display === 'granted';
+    } catch { return false; }
+  }
+  if ('Notification' in window) {
+    if (Notification.permission === 'granted') return true;
+    const res = await Notification.requestPermission();
+    return res === 'granted';
+  }
+  return false;
+}
+
+async function sendLocalNotification(title, body, id = Math.floor(1000 + Math.random() * 9000)) {
+  const capNotif = window.Capacitor?.Plugins?.LocalNotifications;
+  if (capNotif) {
+    try {
+      await capNotif.schedule({
+        notifications: [{
+          id,
+          title,
+          body,
+          schedule: { at: new Date(Date.now() + 800) },
+          smallIcon: 'ic_launcher'
+        }]
+      });
+      return true;
+    } catch (e) { console.warn('Capacitor notify err:', e); }
+  }
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try {
+      if (navigator.serviceWorker?.ready) {
+        const reg = await navigator.serviceWorker.ready;
+        if (reg.showNotification) {
+          await reg.showNotification(title, { body, icon: './icon-192.png', badge: './icon-192.png' });
+          return true;
+        }
+      }
+      new Notification(title, { body, icon: './icon-192.png' });
+      return true;
+    } catch (e) { console.warn('Web notify err:', e); }
+  }
+  return false;
+}
+
+async function scheduleAndCheckCardAlerts() {
+  const prefs = getNotifPrefs();
+  if (!prefs.enabled) return;
+  const cards = computeCreditCardSummaries(lastScoped || [], 0);
+  const fmt = SpendEngine.fmtINR;
+
+  // 1. Schedule 7-day daily 9:30 AM CC due-date countdowns on Android APK
+  const capNotif = window.Capacitor?.Plugins?.LocalNotifications;
+  if (capNotif && prefs.due) {
+    try {
+      const pending = await capNotif.getPending();
+      const oldDueIds = (pending?.notifications || []).filter(n => n.id >= 2000 && n.id < 3000).map(n => ({ id: n.id }));
+      if (oldDueIds.length) await capNotif.cancel({ notifications: oldDueIds });
+
+      const toSchedule = [];
+      let nextId = 2000;
+      const now = new Date();
+      for (const c of cards) {
+        if (!c.dueDay || c.paidThisPeriod || c.daysUntilDue === null) continue;
+        const label = c.hasNickname ? c.nickname : c.account;
+        for (let d = 7; d >= 0; d--) {
+          const offsetDays = c.daysUntilDue - d;
+          if (offsetDays < 0) continue;
+          const fireAt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offsetDays, 9, 30, 0);
+          if (fireAt <= now) continue;
+          const when = d === 0 ? 'DUE TODAY' : d === 1 ? 'due TOMORROW' : `due in ${d} days`;
+          toSchedule.push({
+            id: nextId++,
+            title: `⏰ ${label} bill ${when}`,
+            body: `Due on ${ordinal(c.dueDay)} • ${fmt(c.billedSpend)} billed this cycle.`,
+            schedule: { at: fireAt }
+          });
+          if (nextId >= 2990) break;
+        }
+      }
+      if (toSchedule.length) await capNotif.schedule({ notifications: toSchedule });
+    } catch (e) { console.warn('Schedule CC notifs err:', e); }
+  }
+
+  // 2. One-time milestone hit & monthly budget cap alerts (deduped in localStorage)
+  if (prefs.milestone) {
+    let fired = {};
+    try { fired = JSON.parse(localStorage.getItem(NOTIF_FIRED_KEY) || '{}') || {}; } catch { fired = {}; }
+    let changed = false;
+    for (const c of cards) {
+      const label = c.hasNickname ? c.nickname : c.account;
+      for (const tier of (c.milestoneTargets || [])) {
+        if (c.milestoneSpend >= tier) {
+          const fk = `ms_${c.last4}_${tier}_${c.milestoneFrom}`;
+          if (!fired[fk]) {
+            fired[fk] = true;
+            changed = true;
+            sendLocalNotification(`🎯 ${label} milestone hit!`, `Crossed ${fmt(tier)} (${fmt(c.milestoneSpend)} spent in ${c.milestoneLabel}).`);
+          }
+        }
+      }
+      if (c.limit > 0 && c.billedSpend >= c.limit) {
+        const fk = `cap_${c.last4}_${c.cycleFrom || new Date().toISOString().slice(0, 7)}`;
+        if (!fired[fk]) {
+          fired[fk] = true;
+          changed = true;
+          sendLocalNotification(`⚠️ ${label} budget cap reached`, `Billed ${fmt(c.billedSpend)} vs your ${fmt(c.limit)} cycle limit.`);
+        }
+      }
+    }
+    if (changed) localStorage.setItem(NOTIF_FIRED_KEY, JSON.stringify(fired));
+  }
+}
+
+function initNotificationsUI() {
+  updateNotifBadgeUI();
+  document.getElementById('enableNotifBtn')?.addEventListener('click', async () => {
+    const prefs = getNotifPrefs();
+    if (prefs.enabled) {
+      saveNotifPrefs({ ...prefs, enabled: false });
+      showToast('Notifications paused.');
+      return;
+    }
+    const granted = await requestNotifPermission();
+    if (!granted) {
+      showToast('Notification permission denied — allow it in browser/Android app settings.');
+      return;
+    }
+    saveNotifPrefs({ ...prefs, enabled: true });
+    await scheduleAndCheckCardAlerts();
+    showToast('Notifications enabled & CC due alerts scheduled ✓');
+  });
+  document.getElementById('testNotifBtn')?.addEventListener('click', async () => {
+    const granted = await requestNotifPermission();
+    if (!granted) return showToast('Allow notification permission first!');
+    const ok = await sendLocalNotification('SpendLens Test Alert', 'System tray notifications are working cleanly! 🔔');
+    showToast(ok ? 'Sent test notification to your tray!' : 'Could not send notification in this browser.');
+  });
+  for (const [id, key] of [['notifDueCheck', 'due'], ['notifMilestoneCheck', 'milestone'], ['notifSyncCheck', 'sync']]) {
+    document.getElementById(id)?.addEventListener('change', (e) => {
+      const prefs = getNotifPrefs();
+      prefs[key] = e.target.checked;
+      saveNotifPrefs(prefs);
+      if (prefs.enabled) scheduleAndCheckCardAlerts();
+    });
+  }
+}
 
 // =========================================================================
 // Zero-Cloud AI Export (Structured Anonymized JSON + Power Prompt)

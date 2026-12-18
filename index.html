@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" href="icon-192.png" />
   <title>SpendLens — Personal Spend & Wallet Tracker</title>
-  <link rel="stylesheet" href="styles.css?v=48" />
+  <link rel="stylesheet" href="styles.css?v=49" />
 </head>
 <body>
   <div class="app-shell">
@@ -424,6 +424,25 @@
           </button>
         </div>
       </div>
+
+      <div class="card tight-card" style="margin-bottom:14px;">
+        <div class="section-title" style="margin-bottom:6px;">
+          <span>🔔 System Tray Notifications</span>
+          <span class="kpi-badge badge-muted" id="notifStatusBadge">Off</span>
+        </div>
+        <p style="font-size:12px;color:var(--muted);margin-bottom:10px;">
+          100% local alerts in your Android / PC notification tray — schedules 7-day credit card due-date countdowns (even when closed), milestone hits, budget alerts, and sync summaries.
+        </p>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:10px;font-size:12.5px;">
+          <label class="checkbox-row" style="margin:0;"><input type="checkbox" id="notifDueCheck" checked /><span>CC Due Countdowns (7d)</span></label>
+          <label class="checkbox-row" style="margin:0;"><input type="checkbox" id="notifMilestoneCheck" checked /><span>Milestones &amp; Budget Caps</span></label>
+          <label class="checkbox-row" style="margin:0;"><input type="checkbox" id="notifSyncCheck" checked /><span>Sync Summaries</span></label>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          <button class="btn btn-sm btn-primary" id="enableNotifBtn" type="button">🔔 Enable Notifications</button>
+          <button class="btn btn-sm" id="testNotifBtn" type="button">Send Test Alert</button>
+        </div>
+      </div>
       <div class="grid-2">
         <div class="card">
           <div class="section-title"><span>1. Import Axio CSV or Gmail Sync JSON</span></div>
@@ -612,11 +631,11 @@
         </div>
       </div>
       <div style="border-top:1px solid var(--border);margin:10px 0 12px;padding-top:10px;">
-        <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:8px;">🎯 Spend-Based Milestone / Fee Waiver (optional)</div>
+        <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:8px;">🎯 Spend-Based Milestones / Fee Waiver (optional)</div>
         <div class="grid-2" style="margin-bottom:0;">
           <div class="form-row">
-            <label>Target Spend (₹)</label>
-            <input type="number" class="input" id="cardMilestoneTargetInput" min="0" placeholder="e.g. 400000" />
+            <label>Target(s) in ₹ (comma-separated for multiple)</label>
+            <input type="text" class="input" id="cardMilestoneTargetInput" placeholder="e.g. 400000, 500000, 750000" />
           </div>
           <div class="form-row">
             <label>Milestone Period</label>
@@ -776,8 +795,8 @@
     </button>
   </nav>
 
-  <script src="engine.js?v=48"></script>
-  <script src="app.js?v=48"></script>
+  <script src="engine.js?v=49"></script>
+  <script src="app.js?v=49"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});

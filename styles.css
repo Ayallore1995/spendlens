@@ -1411,6 +1411,50 @@ body.mobile-view .bnav-ico {
   margin-top: 8px;
 }
 
+/* Multi-milestone tier ticks & chips */
+.cc-bar-track {
+  position: relative;
+}
+
+.cc-tier-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--bg);
+  opacity: 0.75;
+  pointer-events: none;
+}
+
+.cc-tier-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: -2px;
+}
+
+.cc-tier-chip {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.cc-tier-chip.hit {
+  background: var(--green-soft);
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.cc-tier-chip.next {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+
 
 
 
