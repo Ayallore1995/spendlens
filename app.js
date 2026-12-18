@@ -812,9 +812,9 @@ function renderOverview(scoped, a) {
 
   const fmt = SpendEngine.fmtINR;
 
-  // Urgent Credit Card Due-Date Reminder Banner (shows ONLY for unpaid cards with spend due within 7 days)
+  // Urgent Credit Card Due-Date Reminder Banner (shows ONLY for generated, unpaid statements due within 7 days)
   const ccSummaries = computeCreditCardSummaries(scoped);
-  const dueSoon = ccSummaries.filter(c => c.daysUntilDue !== null && c.daysUntilDue <= 7 && !c.paidThisPeriod && c.billedSpend > 0);
+  const dueSoon = ccSummaries.filter(c => c.hasGeneratedUnpaidBill && c.daysUntilDue !== null && c.daysUntilDue <= 7);
   const bannerBox = document.getElementById('dueBannerBox');
   if (bannerBox) {
     if (dueSoon.length > 0) {
@@ -867,9 +867,9 @@ function renderOverview(scoped, a) {
     </div>
   `;
 
-  // 2. Compact Mini Widgets (Unpaid CC Bill ONLY if unpaid, else Top Milestone; + Top Wallet)
+  // 2. Compact Mini Widgets (Unpaid CC Bill ONLY if statement generated & unpaid, else Top Milestone; + Top Wallet)
   const unpaidBillCard = [...ccSummaries]
-    .filter(c => c.dueDay && !c.paidThisPeriod && c.billedSpend > 0)
+    .filter(c => c.hasGeneratedUnpaidBill)
     .sort((x, y) => (x.daysUntilDue ?? 999) - (y.daysUntilDue ?? 999))[0];
   const topMsCard = [...ccSummaries]
     .filter(c => c.milestoneTargets?.length > 0)
@@ -919,7 +919,7 @@ function renderOverview(scoped, a) {
         const pct = hasMs ? c.milestonePct : (c.limit > 0 ? Math.min((c.billedSpend / c.limit) * 100, 100) : 0);
         const subTxt = hasMs
           ? (c.allMilestonesHit ? '🎯 Milestone hit' : `${fmtShortINR(c.milestoneRemaining)} to ${fmtShortINR(c.nextMilestoneTarget)}`)
-          : (c.dueDay && !c.paidThisPeriod && c.billedSpend > 0 ? `Due ${ordinal(c.dueDay)}` : `•••• ${c.last4}`);
+          : (c.hasGeneratedUnpaidBill ? `Due ${ordinal(c.dueDay)}` : `•••• ${c.last4}`);
         return `
           <div class="mini-cc-tile" style="background:${c.brand.grad};" onclick="filterByCard('${escapeJs(c.last4)}','${escapeJs(c.cycleFrom)}','${escapeJs(c.cycleTo)}')">
             <div class="mini-cc-name">${escapeHtml(c.nickname)}</div>
@@ -996,7 +996,7 @@ function renderOverview(scoped, a) {
   const ccRecs = [];
   for (const c of ccSummaries) {
     const label = c.hasNickname ? c.nickname : c.account;
-    if (c.dueDay && !c.paidThisPeriod && c.daysUntilDue !== null && c.daysUntilDue <= 7) {
+    if (c.hasGeneratedUnpaidBill && c.daysUntilDue !== null && c.daysUntilDue <= 7) {
       ccRecs.push({
         type: 'warn',
         action: 'wallets',
@@ -1697,6 +1697,21 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
     }
 
     const daysUntilDue = daysUntilDayOfMonth(cfg.dueDay);
+    // Determine if a statement has actually generated (either captured statement email OR inside stmtDay..dueDay window)
+    const todayDay = new Date().getDate();
+    let inPostStmtWindow = false;
+    if (cfg.stmtDay && cfg.dueDay) {
+      inPostStmtWindow = cfg.stmtDay <= cfg.dueDay
+        ? (todayDay >= cfg.stmtDay && todayDay <= cfg.dueDay)
+        : (todayDay >= cfg.stmtDay || todayDay <= cfg.dueDay);
+    }
+    const hasRecentStmtEmail = (cfg.lastStatementDue || 0) > 0 && (
+      !cfg.lastStmtEmailDate ||
+      ((Date.now() - Date.parse(cfg.lastStmtEmailDate)) / 86400000) <= 32
+    );
+    const statementGenerated = hasRecentStmtEmail || inPostStmtWindow;
+    const hasGeneratedUnpaidBill = !!(cfg.dueDay && statementGenerated && paidAmount <= 0 && (billedSpend > 0 || (cfg.lastStatementDue || 0) > 0));
+
     return {
       account,
       nickname: cfg.nickname || brand.bank + ' Card',
@@ -1708,6 +1723,8 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
       limit: cfg.limit || 0,
       lastStatementDue: cfg.lastStatementDue || 0,
       lastDueDate: cfg.lastDueDate || '',
+      statementGenerated,
+      hasGeneratedUnpaidBill,
       cycleLabel: cycleRange ? cycleRange.label : (document.getElementById('periodLabel')?.textContent || 'Selected Period'),
       cycleFrom: cycleRange ? cycleRange.from : '',
       cycleTo: cycleRange ? cycleRange.to : '',
@@ -1913,7 +1930,7 @@ function renderWallets(a) {
         footLeft = `${escapeHtml(c.cycleLabel)} • ${c.txCount} txn(s)${c.paidThisPeriod ? ` • <span style="color:var(--green);">Paid ✓</span>` : ''}`;
       } else if (c.paidThisPeriod) {
         footLeft = `${escapeHtml(c.cycleLabel)} • <span style="color:var(--green);font-weight:600;">Paid ✓</span>`;
-      } else if (c.dueDay && c.billedSpend > 0) {
+      } else if (c.hasGeneratedUnpaidBill) {
         if (c.daysUntilDue <= 2) {
           footLeft = `<span style="color:var(--red);font-weight:600;">Due ${c.daysUntilDue === 0 ? 'TODAY' : c.daysUntilDue === 1 ? 'TOMORROW' : `in ${c.daysUntilDue}d`} (${ordinal(c.dueDay)})</span>`;
         } else if (c.daysUntilDue <= 5) {
@@ -1922,7 +1939,7 @@ function renderWallets(a) {
           footLeft = `Due ${ordinal(c.dueDay)} (in ${c.daysUntilDue}d)${c.lastStatementDue > 0 ? ` • Stmt ${fmt(c.lastStatementDue)}` : ''}`;
         }
       } else {
-        footLeft = `${escapeHtml(c.cycleLabel)}${c.billedSpend === 0 ? ' • No unpaid bill' : ''}`;
+        footLeft = `${escapeHtml(c.cycleLabel)}${c.stmtDay ? ` • Bill gen ${ordinal(c.stmtDay)}` : ''}`;
       }
     }
 
@@ -3163,7 +3180,7 @@ async function scheduleAndCheckCardAlerts() {
       let nextId = 2000;
       const now = new Date();
       for (const c of cards) {
-        if (!c.dueDay || c.paidThisPeriod || c.daysUntilDue === null) continue;
+        if (!c.hasGeneratedUnpaidBill || c.daysUntilDue === null) continue;
         const label = c.hasNickname ? c.nickname : c.account;
         for (let d = 7; d >= 0; d--) {
           const offsetDays = c.daysUntilDue - d;
