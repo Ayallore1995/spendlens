@@ -47,7 +47,8 @@ const SpendEngine = (() => {
     { id: 'swiggy_money', name: 'Swiggy Money', mode: 'on_spend', defaultCategory: 'ONLINE FOOD' },
     { id: 'amazon_pay', name: 'Amazon Pay', mode: 'on_spend', defaultCategory: 'SHOPPING' },
     { id: 'zomato_credits', name: 'Zomato Credits', mode: 'on_purchase', defaultCategory: 'ONLINE FOOD' },
-    { id: 'uber_cash', name: 'Uber Cash', mode: 'on_purchase', defaultCategory: 'CAB / AUTO / COMMUTE' }
+    { id: 'uber_cash', name: 'Uber Cash', mode: 'on_purchase', defaultCategory: 'CAB / AUTO / COMMUTE' },
+    { id: 'other_vouchers', name: 'Other Gift Cards (GyFTR)', mode: 'on_purchase', defaultCategory: 'SHOPPING' }
   ];
 
   const DEFAULT_RULES = [
@@ -56,8 +57,8 @@ const SpendEngine = (() => {
     { id: 'r_bank_notice', name: 'Bank Policy / Info Notice (Exclude)', matchField: 'place', pattern: 'IMPORTANT INFORMATION|IMPORTANT UPDATE|IMPORTANT NOTICE|REVISION IN|TERMS AND CONDITIONS|SCHEDULE OF CHARGES|LOUNGE ACCESS|MILESTONE BENEFIT', isRegex: true, actionKind: 'verification', category: 'BANK NOTICE', priority: 100 },
     { id: 'r_cc_bill_txt', name: 'Credit Card Bill Payment', matchField: 'place', pattern: 'CREDIT CARD BILL PAYMENT|CRED CLUB|CHEQ|CC BILL', isRegex: true, actionKind: 'cc_bill', category: 'CC BILL PAYMENT', priority: 99 },
 
-    // Gift card / voucher portals -> Wallet Top-up
-    { id: 'r_gyftr', name: 'GyFTR Voucher Purchase', matchField: 'place', pattern: 'GYFTR|SMARTBUY|ISHOP|WOOHOO|MAXIMIZE|PARK\\+', isRegex: true, actionKind: 'wallet_topup', walletId: 'swiggy_money', category: 'WALLET TOP-UP', priority: 95 },
+    // Gift card / voucher portals -> Wallet Top-up (routes to other_vouchers until GyFTR email identifies Swiggy/Amazon/etc.)
+    { id: 'r_gyftr', name: 'GyFTR Voucher Purchase', matchField: 'place', pattern: 'GYFTR|SMARTBUY|ISHOP|WOOHOO|MAXIMIZE|PARK\\+', isRegex: true, actionKind: 'wallet_topup', walletId: 'other_vouchers', category: 'WALLET TOP-UP', priority: 95 },
 
     // Groceries (Instamart, BigBasket, Blinkit, Fresh2Home, Nandini + offline groceries)
     { id: 'r_instamart', name: 'Swiggy Instamart', matchField: 'place', pattern: 'INSTAMART', isRegex: true, actionKind: 'expense', category: 'GROCERIES', priority: 90 },

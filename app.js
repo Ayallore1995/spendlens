@@ -229,6 +229,9 @@ async function loadState() {
             return w;
           })
         : [...SpendEngine.DEFAULT_WALLETS];
+      if (!state.wallets.some(w => w.id === 'other_vouchers')) {
+        state.wallets.push({ id: 'other_vouchers', name: 'Other Gift Cards (GyFTR)', mode: 'on_purchase', defaultCategory: 'SHOPPING' });
+      }
       state.creditCards = parsed.creditCards || {};
       state.hiddenCards = Array.isArray(parsed.hiddenCards) ? parsed.hiddenCards : [];
       state.categoryColors = parsed.categoryColors || {};
@@ -1941,11 +1944,11 @@ function renderWallets(a) {
           </div>
         </div>
         <div class="wallet-stats">
-          <div>
+          <div style="cursor:pointer;" onclick="filterByBank('${escapeJs(w.name)}')">
             <div class="wallet-stat-lbl">Loaded (${w.topupCount})</div>
             <div class="wallet-stat-val" style="color:var(--purple);">${fmt(w.loaded)}</div>
           </div>
-          <div>
+          <div style="cursor:pointer;" onclick="filterByBank('${escapeJs(w.name)}')">
             <div class="wallet-stat-lbl">Spent (${w.spendCount})</div>
             <div class="wallet-stat-val" style="color:var(--accent);">${fmt(w.spent)}</div>
           </div>
