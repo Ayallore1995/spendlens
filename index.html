@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" href="icon-192.png" />
   <title>SpendLens — Personal Spend & Wallet Tracker</title>
-  <link rel="stylesheet" href="styles.css?v=51" />
+  <link rel="stylesheet" href="styles.css?v=52" />
 </head>
 <body>
   <div class="app-shell">
@@ -62,8 +62,10 @@
       </div>
 
       <div id="overviewContent">
-        <div id="dueBannerBox" style="display:none;margin-bottom:10px;"></div>
-        <div class="hero-pair" id="kpiGrid"></div>
+        <div id="dueBannerBox" style="display:none;margin-bottom:8px;"></div>
+        <div id="kpiGrid" style="margin-bottom:10px;"></div>
+        <div class="home-widgets-row" id="homeWidgetsRow"></div>
+        <div class="home-cc-strip" id="homeCcStrip" style="display:none;"></div>
 
         <div class="quick-actions-row">
           <button class="qact-btn" id="openInsightsBtn">
@@ -74,20 +76,20 @@
           <button class="qact-btn" onclick="switchTab('wallets')">💳 Wallets</button>
         </div>
 
-        <div class="card tight-card" style="margin-bottom:12px;">
-          <div class="section-title" style="margin-bottom:8px;">
-            <span>Recent Transactions</span>
-            <button class="btn btn-sm" onclick="switchTab('transactions')">See all →</button>
-          </div>
-          <div id="recentTxList"></div>
-        </div>
-
-        <div class="card tight-card">
+        <div class="card tight-card" style="margin-bottom:10px;">
           <div class="section-title" style="margin-bottom:8px;">
             <span>Top Categories</span>
             <button class="btn btn-sm" type="button" onclick="openCatColorsModal()">🎨 Colors</button>
           </div>
-          <div class="bar-list" id="categoryBars"></div>
+          <div id="categoryBars"></div>
+        </div>
+
+        <div class="card tight-card">
+          <div class="section-title" style="margin-bottom:6px;">
+            <span>Recent Transactions</span>
+            <button class="btn btn-sm" onclick="switchTab('transactions')">See all →</button>
+          </div>
+          <div id="recentTxList"></div>
         </div>
       </div>
     </section>
@@ -828,8 +830,8 @@
     </button>
   </nav>
 
-  <script src="engine.js?v=51"></script>
-  <script src="app.js?v=51"></script>
+  <script src="engine.js?v=52"></script>
+  <script src="app.js?v=52"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});

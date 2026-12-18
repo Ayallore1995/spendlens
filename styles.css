@@ -1065,11 +1065,11 @@ body.mobile-view .cc-list {
 .cc-row {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 15px;
-  padding: 13px 14px 12px;
+  border-radius: 13px;
+  padding: 10px 12px 9px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 7px;
   cursor: pointer;
   transition: border-color 0.15s, background 0.15s;
 }
@@ -1081,17 +1081,17 @@ body.mobile-view .cc-list {
 .cc-row-top {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 
 .cc-chip {
-  width: 44px;
-  height: 30px;
-  border-radius: 7px;
+  width: 36px;
+  height: 24px;
+  border-radius: 6px;
   flex-shrink: 0;
   position: relative;
   overflow: hidden;
-  box-shadow: inset 0 1px 1px rgba(255,255,255,0.28), 0 2px 6px rgba(0,0,0,0.25);
+  box-shadow: inset 0 1px 1px rgba(255,255,255,0.28), 0 2px 5px rgba(0,0,0,0.25);
 }
 
 .cc-chip::after {
@@ -1471,6 +1471,242 @@ body.mobile-view .bnav-ico {
   font-size: 11px;
   color: var(--muted);
 }
+
+/* =========================================================================
+   MONARCH x CRED COMPACT HOME DASHBOARD
+   ========================================================================= */
+.cf-hero {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.cf-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.cf-title {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.cf-split-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+  display: flex;
+  gap: 2px;
+}
+
+.cf-nums {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.cf-col {
+  cursor: pointer;
+}
+
+.cf-lbl {
+  font-size: 11px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cf-val {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  margin-top: 1px;
+}
+
+.cf-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.home-widgets-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.home-widget {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.home-widget:hover {
+  border-color: var(--accent);
+}
+
+.hw-kicker {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.hw-main {
+  font-size: 13.5px;
+  font-weight: 700;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hw-sub {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 1px;
+}
+
+/* Compact CRED-style horizontal mini CC strip on Home */
+.home-cc-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 10px;
+}
+
+.mini-cc-tile {
+  flex: 0 0 156px;
+  border-radius: 12px;
+  padding: 9px 11px;
+  color: #f8fafc;
+  border: 1px solid rgba(255,255,255,0.14);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+}
+
+.mini-cc-name {
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-cc-amt {
+  font-size: 15px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.mini-cc-sub {
+  font-size: 10px;
+  opacity: 0.8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-cc-bar {
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.18);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.mini-cc-bar > div {
+  height: 100%;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.9);
+}
+
+/* Monarch compact mini donut on Home */
+.home-donut-wrap {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.home-donut-legend {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.home-cat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.home-cat-row:hover {
+  background: var(--surface-2);
+}
+
+.home-cat-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.home-cat-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+/* Day-grouped icon transaction rows */
+.tx-day-hdr {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin: 8px 0 4px;
+}
+
+.tx-day-hdr:first-child {
+  margin-top: 0;
+}
+
+.tx-ico-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
 
 
 

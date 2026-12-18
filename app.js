@@ -40,6 +40,42 @@ const DEFAULT_CATEGORY_COLORS = {
   'UNCATEGORIZED': '#64748b'
 };
 
+const CATEGORY_ICONS = {
+  'GROCERIES': '🛒',
+  'ONLINE FOOD': '🍔',
+  'RESTAURANTS & DINING': '🍽️',
+  'FAMILY & SPLITWISE': '👥',
+  'SHOPPING': '🛍️',
+  'CAB / AUTO / COMMUTE': '🚕',
+  'PLANE / BUS / TRAIN': '✈️',
+  'HEALTH': '🏥',
+  'HOUSE BILLS': '🏠',
+  'BILLS & UTILITIES': '⚡',
+  'ENTERTAINMENT': '🎬',
+  'HOBBY': '🎮',
+  'SUBSCRIPTIONS': '🔄',
+  'PERSONAL CARE': '🧴',
+  'CASH / ATM': '💵',
+  'EDUCATION': '📚',
+  'GIFTS': '🎁',
+  'UNCATEGORIZED': '🏷️'
+};
+
+function getCategoryIcon(cat) {
+  return CATEGORY_ICONS[(cat || 'UNCATEGORIZED').toUpperCase()] || '💳';
+}
+
+function formatDayHeading(isoDate) {
+  if (!isoDate) return '';
+  const now = new Date();
+  const todayIso = toIsoDate(now);
+  const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (isoDate === todayIso) return 'Today';
+  if (isoDate === toIsoDate(yest)) return 'Yesterday';
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return `${d} ${MONTH_NAMES[(m || 1) - 1]}${y !== now.getFullYear() ? ` ${y}` : ''}`;
+}
+
 function getCategoryColor(cat) {
   const key = (cat || 'UNCATEGORIZED').toUpperCase();
   if (state.categoryColors && state.categoryColors[key]) return state.categoryColors[key];
@@ -727,43 +763,116 @@ function renderOverview(scoped, a) {
     }
   }
 
-  // Clean Axio-style 2-card Hero: Spent + Earned
+  // 1. Monarch-style Cash Flow Split Card
+  const periodLbl = document.getElementById('periodLabel')?.textContent || 'Current Period';
+  const totalFlow = a.netPersonalSpend + a.totalIncome;
+  const spendPct = totalFlow > 0 ? Math.min(Math.max((a.netPersonalSpend / totalFlow) * 100, a.netPersonalSpend > 0 ? 4 : 0), 100) : 0;
+  const savePct = a.totalIncome > 0 ? Math.round(((a.totalIncome - a.netPersonalSpend) / a.totalIncome) * 100) : null;
+  const savePill = savePct !== null
+    ? `<span class="kpi-badge ${savePct >= 20 ? 'badge-green' : savePct >= 0 ? 'badge-amber' : 'badge-red'}" style="margin:0;">${savePct >= 0 ? `${savePct}% Saved` : `${Math.abs(savePct)}% Over`}</span>`
+    : `<span class="kpi-badge badge-muted" style="margin:0;">${a.spendCount} spends</span>`;
+
   document.getElementById('kpiGrid').innerHTML = `
-    <div class="hero-card" style="cursor:pointer;" onclick="switchTab('transactions')">
-      <div class="hero-lbl">Spent</div>
-      <div class="hero-val">${fmt(a.netPersonalSpend)}</div>
-      <div class="hero-sub">${a.totalReimbursements > 0 ? `Gross ${fmt(a.totalSpend)} • -${fmt(a.totalReimbursements)} Splitwise` : `${a.spendCount} spends`}</div>
-    </div>
-    <div class="hero-card">
-      <div class="hero-lbl">Earned</div>
-      <div class="hero-val" style="color:var(--green);">${fmt(a.totalIncome)}</div>
-      <div class="hero-sub">Net: <span style="color:${a.netSavings >= 0 ? 'var(--green)' : 'var(--red)'};">${fmt(a.netSavings)}</span></div>
-    </div>
-  `;
-
-  // Last 5 Real Transactions right on Home (tight: Merchant, Cost, Category, Date & Time)
-  const recent5 = scoped
-    .filter(t => !t.duplicateOf && (t.countsAsSpend || t.kind === 'reimbursement' || t.kind === 'income'))
-    .sort((x, y) => y.timestamp.localeCompare(x.timestamp))
-    .slice(0, 5);
-
-  document.getElementById('recentTxList').innerHTML = recent5.map(t => {
-    const cColor = getCategoryColor(t.category);
-    return `
-    <div class="mini-tx" style="border-left:3.5px solid ${cColor};padding-left:10px;" onclick="openEditModal('${t.id}')">
-      <div class="mini-tx-left">
-        <div class="mini-tx-name">${escapeHtml(t.place)}</div>
-        <div class="mini-tx-meta">
-          <span class="mini-tx-cat" style="background:${cColor}1f;color:${cColor};padding:1px 6px;border-radius:999px;">${escapeHtml(t.category)}</span>
-          <span>•</span>
-          <span>${t.date.slice(5)} ${escapeHtml(t.timeDisplay)}</span>
+    <div class="cf-hero">
+      <div class="cf-top">
+        <span class="cf-title">Cash Flow • ${escapeHtml(periodLbl)}</span>
+        ${savePill}
+      </div>
+      <div class="cf-split-bar">
+        <div style="width:${spendPct.toFixed(1)}%;background:var(--accent);"></div>
+        <div style="width:${(100 - spendPct).toFixed(1)}%;background:var(--green);"></div>
+      </div>
+      <div class="cf-nums">
+        <div class="cf-col" onclick="switchTab('transactions')">
+          <div class="cf-lbl"><span style="width:7px;height:7px;border-radius:50%;background:var(--accent);display:inline-block;"></span>Spent</div>
+          <div class="cf-val">${fmt(a.netPersonalSpend)}</div>
+          <div class="cf-sub">${a.totalReimbursements > 0 ? `Gross ${fmt(a.totalSpend)} • -${fmt(a.totalReimbursements)} split` : `${a.spendCount} spends`}</div>
+        </div>
+        <div class="cf-col" style="text-align:right;" onclick="switchTab('transactions')">
+          <div class="cf-lbl" style="justify-content:flex-end;">Earned<span style="width:7px;height:7px;border-radius:50%;background:var(--green);display:inline-block;"></span></div>
+          <div class="cf-val" style="color:var(--green);">${fmt(a.totalIncome)}</div>
+          <div class="cf-sub">Net <span style="color:${a.netSavings >= 0 ? 'var(--green)' : 'var(--red)'};font-weight:600;">${fmt(a.netSavings)}</span></div>
         </div>
       </div>
-      <div class="mini-tx-amt ${t.drcr === 'CR' ? 'amt-cr' : ''}">
-        ${t.drcr === 'CR' ? '+' : ''}${fmt(t.amount)}
-      </div>
     </div>
   `;
+
+  // 2. Compact 2-Column Mini Widgets (Next Bill + Top Wallet)
+  const nextBillCard = [...ccSummaries].filter(c => c.dueDay && !c.paidThisPeriod).sort((x, y) => (x.daysUntilDue ?? 999) - (y.daysUntilDue ?? 999))[0]
+    || [...ccSummaries].sort((x, y) => y.billedSpend - x.billedSpend)[0];
+  const topWallet = [...(a.walletLedger || [])].sort((x, y) => (y.loaded + y.spent) - (x.loaded + x.spent))[0];
+  const widgetsEl = document.getElementById('homeWidgetsRow');
+  if (widgetsEl) {
+    widgetsEl.innerHTML = `
+      <div class="home-widget" onclick="switchTab('wallets')">
+        <div class="hw-kicker">⏰ ${nextBillCard?.dueDay ? 'Next CC Bill' : 'Top Card'}</div>
+        <div class="hw-main">${nextBillCard ? escapeHtml(nextBillCard.nickname) : 'No cards yet'}</div>
+        <div class="hw-sub" style="color:${nextBillCard && !nextBillCard.paidThisPeriod && nextBillCard.daysUntilDue <= 5 ? 'var(--amber)' : 'var(--muted)'};">
+          ${nextBillCard ? (nextBillCard.dueDay && !nextBillCard.paidThisPeriod ? `Due in ${nextBillCard.daysUntilDue}d • ${fmt(nextBillCard.billedSpend)}` : `${fmt(nextBillCard.billedSpend)} billed`) : 'Tap to set up'}
+        </div>
+      </div>
+      <div class="home-widget" onclick="switchTab('wallets')">
+        <div class="hw-kicker">🎁 ${topWallet ? escapeHtml(topWallet.name) : 'Wallets'}</div>
+        <div class="hw-main">${topWallet ? `${fmt(Math.max(topWallet.remaining, 0))} left` : '—'}</div>
+        <div class="hw-sub">${topWallet ? `${fmt(topWallet.spent)} spent • ${fmt(topWallet.loaded)} loaded` : 'Gift card ledger'}</div>
+      </div>
+    `;
+  }
+
+  // 3. Compact CRED-style Mini Credit Card Strip (smaller horizontal gradient cards)
+  const activeCards = [...ccSummaries].filter(c => c.billedSpend > 0 || c.milestoneTargets?.length > 0).sort((x, y) => y.billedSpend - x.billedSpend).slice(0, 6);
+  const ccStripEl = document.getElementById('homeCcStrip');
+  if (ccStripEl) {
+    if (activeCards.length > 0) {
+      ccStripEl.style.display = 'flex';
+      ccStripEl.innerHTML = activeCards.map(c => {
+        const hasMs = c.milestoneTargets && c.milestoneTargets.length > 0;
+        const pct = hasMs ? c.milestonePct : (c.limit > 0 ? Math.min((c.billedSpend / c.limit) * 100, 100) : 0);
+        const subTxt = hasMs
+          ? (c.allMilestonesHit ? '🎯 Milestone hit' : `${fmtShortINR(c.milestoneRemaining)} to ${fmtShortINR(c.nextMilestoneTarget)}`)
+          : (c.dueDay ? `Due ${ordinal(c.dueDay)}` : `•••• ${c.last4}`);
+        return `
+          <div class="mini-cc-tile" style="background:${c.brand.grad};" onclick="filterByCard('${escapeJs(c.last4)}','${escapeJs(c.cycleFrom)}','${escapeJs(c.cycleTo)}')">
+            <div class="mini-cc-name">${escapeHtml(c.nickname)}</div>
+            <div class="mini-cc-amt">${fmt(c.billedSpend)}</div>
+            <div class="mini-cc-sub">${escapeHtml(subTxt)}</div>
+            ${pct > 0 ? `<div class="mini-cc-bar"><div style="width:${Math.max(pct, 5).toFixed(0)}%;"></div></div>` : ''}
+          </div>
+        `;
+      }).join('');
+    } else {
+      ccStripEl.style.display = 'none';
+    }
+  }
+
+  // 4. Day-Grouped Icon Recent Transactions (Last 6)
+  const recent6 = scoped
+    .filter(t => !t.duplicateOf && (t.countsAsSpend || t.kind === 'reimbursement' || t.kind === 'income'))
+    .sort((x, y) => y.timestamp.localeCompare(x.timestamp))
+    .slice(0, 6);
+
+  let lastDay = '';
+  document.getElementById('recentTxList').innerHTML = recent6.map(t => {
+    const cColor = getCategoryColor(t.category);
+    const dayHdr = t.date !== lastDay ? `<div class="tx-day-hdr">${escapeHtml(formatDayHeading(t.date))}</div>` : '';
+    lastDay = t.date;
+    return `
+      ${dayHdr}
+      <div class="mini-tx" onclick="openEditModal('${t.id}')">
+        <div class="tx-ico-badge" style="background:${cColor}1f;color:${cColor};">${getCategoryIcon(t.category)}</div>
+        <div class="mini-tx-left">
+          <div class="mini-tx-name">${escapeHtml(t.place)}</div>
+          <div class="mini-tx-meta">
+            <span style="color:${cColor};font-weight:600;">${escapeHtml(t.category)}</span>
+            <span>•</span>
+            <span>${escapeHtml(t.timeDisplay)}</span>
+          </div>
+        </div>
+        <div class="mini-tx-amt ${t.drcr === 'CR' ? 'amt-cr' : ''}">
+          ${t.drcr === 'CR' ? '+' : ''}${fmt(t.amount)}
+        </div>
+      </div>
+    `;
   }).join('') || '<p style="color:var(--muted);font-size:12.5px;">No transactions in this period.</p>';
 
   // Populate Insights Modal (1-tap away!)
@@ -846,19 +955,40 @@ function renderOverview(scoped, a) {
   document.getElementById('insightsExtraStats').textContent =
     `Sub-₹500: ${fmt(a.sub500Total)} (${a.sub500Count} txns) • Excluded CC Bills: ${fmt(a.totalExcludedCC)} • Transfers: ${fmt(a.totalExcludedTransfers)}`;
 
-  // Tight Category Bars (top 6 on Home)
-  const maxCat = a.byCategory[0]?.amount || 1;
-  document.getElementById('categoryBars').innerHTML = a.byCategory.slice(0, 6).map((c) => `
-    <div class="bar-item" onclick="filterByCategory('${escapeJs(c.category)}')">
-      <div class="bar-row">
-        <span class="bar-label">${escapeHtml(c.category)}</span>
-        <span class="bar-val">${fmt(c.amount)} (${c.pct.toFixed(0)}%)</span>
+  // 5. Monarch-style Compact Mini Donut + Top 5 Categories on Home
+  const topCats = a.byCategory.slice(0, 5);
+  if (topCats.length > 0 && a.totalSpend > 0) {
+    const r = 30;
+    const circ = 2 * Math.PI * r;
+    let off = 0;
+    const slices = a.byCategory.map(c => {
+      const dash = (c.amount / a.totalSpend) * circ;
+      const el = `<circle cx="44" cy="44" r="${r}" fill="none" stroke="${getCategoryColor(c.category)}" stroke-width="12" stroke-dasharray="${dash.toFixed(1)} ${(circ - dash).toFixed(1)}" stroke-dashoffset="${(-off).toFixed(1)}"></circle>`;
+      off += dash;
+      return el;
+    }).join('');
+    document.getElementById('categoryBars').innerHTML = `
+      <div class="home-donut-wrap">
+        <svg viewBox="0 0 88 88" width="88" height="88" style="transform:rotate(-90deg);flex-shrink:0;cursor:pointer;" onclick="switchTab('breakdown')">
+          <circle cx="44" cy="44" r="${r}" fill="none" stroke="var(--surface-2)" stroke-width="12"></circle>
+          ${slices}
+        </svg>
+        <div class="home-donut-legend">
+          ${topCats.map(c => `
+            <div class="home-cat-row" onclick="filterByCategory('${escapeJs(c.category)}')">
+              <span class="home-cat-left">
+                <span style="width:8px;height:8px;border-radius:50%;background:${getCategoryColor(c.category)};flex-shrink:0;"></span>
+                <span class="home-cat-name">${escapeHtml(c.category)}</span>
+              </span>
+              <span style="white-space:nowrap;color:var(--muted);"><strong style="color:var(--text);">${fmt(c.amount)}</strong> (${c.pct.toFixed(0)}%)</span>
+            </div>
+          `).join('')}
+        </div>
       </div>
-      <div class="bar-track">
-        <div class="bar-fill" style="width:${(c.amount / maxCat) * 100}%;background:${getCategoryColor(c.category)};"></div>
-      </div>
-    </div>
-  `).join('') || '<p style="color:var(--muted);font-size:13px;">No spend data.</p>';
+    `;
+  } else {
+    document.getElementById('categoryBars').innerHTML = '<p style="color:var(--muted);font-size:13px;">No spend data.</p>';
+  }
 }
 
 function closeInsights() {
