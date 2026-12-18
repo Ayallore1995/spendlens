@@ -2608,16 +2608,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // 1-Tap Paste Backup JSON (restores either full backup or Settings/Cards/Rules backup!)
-  document.getElementById('pasteBackupBtn')?.addEventListener('click', async () => {
-    let raw = '';
-    try { raw = await navigator.clipboard.readText(); } catch {}
-    if (!raw || !raw.trim().startsWith('{')) {
-      raw = prompt('Paste your SpendLens backup JSON here:') || '';
-    }
-    if (!raw.trim()) return;
+  // 1-Tap Paste Backup Modal (handles multi-KB pastes cleanly on Android WebView!)
+  const restoreBackupJsonString = (raw) => {
+    const txt = (raw || '').trim();
+    if (!txt) return showToast('Paste your backup JSON first.');
     try {
-      const data = JSON.parse(raw.trim());
+      const data = JSON.parse(txt);
       if (data.ownerName) state.ownerName = data.ownerName;
       if (Array.isArray(data.rules) && data.rules.length) state.rules = data.rules;
       if (data.merchantMemory) state.merchantMemory = { ...state.merchantMemory, ...data.merchantMemory };
@@ -2630,12 +2626,31 @@ document.addEventListener('DOMContentLoaded', () => {
         const res = mergeRawTransactions(data.rawTransactions);
         added = res.added;
       }
+      document.getElementById('pasteBackupModal').classList.remove('open');
+      document.getElementById('pasteBackupTextarea').value = '';
       saveState();
       reclassifyAndRender();
+      scheduleAndCheckCardAlerts();
       showToast(added > 0 ? `Restored backup (+${added} txns, cards & rules)!` : 'Restored Cards, Milestones, Colors & Rules ✓');
     } catch (err) {
       showToast(`Invalid backup JSON: ${err.message || err}`);
     }
+  };
+
+  document.getElementById('pasteBackupBtn')?.addEventListener('click', async () => {
+    const ta = document.getElementById('pasteBackupTextarea');
+    ta.value = '';
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (clip && clip.trim().startsWith('{')) ta.value = clip.trim();
+    } catch {}
+    document.getElementById('pasteBackupModal').classList.add('open');
+    setTimeout(() => ta.focus(), 50);
+  });
+  document.getElementById('pasteBackupCloseBtn')?.addEventListener('click', () => document.getElementById('pasteBackupModal').classList.remove('open'));
+  document.getElementById('pasteBackupCancelBtn')?.addEventListener('click', () => document.getElementById('pasteBackupModal').classList.remove('open'));
+  document.getElementById('pasteBackupConfirmBtn')?.addEventListener('click', () => {
+    restoreBackupJsonString(document.getElementById('pasteBackupTextarea').value);
   });
 
   document.getElementById('reclassifyAllBtn').addEventListener('click', () => {

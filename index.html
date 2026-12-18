@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" href="icon-192.png" />
   <title>SpendLens — Personal Spend & Wallet Tracker</title>
-  <link rel="stylesheet" href="styles.css?v=53" />
+  <link rel="stylesheet" href="styles.css?v=54" />
 </head>
 <body>
   <div class="app-shell">
@@ -594,6 +594,26 @@
     </div>
   </div>
 
+  <!-- PASTE BACKUP MODAL (handles large pastes cleanly on Android WebView) -->
+  <div class="modal-backdrop" id="pasteBackupModal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <h3 style="margin:0;">📥 Paste Backup JSON</h3>
+        <button class="btn btn-sm" id="pasteBackupCloseBtn" type="button">✕</button>
+      </div>
+      <p style="font-size:12px;color:var(--muted);margin-bottom:10px;">
+        Paste your copied Cards &amp; Rules (or Full Backup) JSON below and tap <strong>Restore Backup</strong>.
+      </p>
+      <div class="form-row">
+        <textarea class="input" id="pasteBackupTextarea" rows="6" placeholder='{"_spendlensSettingsOnly":true,...}'></textarea>
+      </div>
+      <div class="modal-actions">
+        <button class="btn" id="pasteBackupCancelBtn" type="button">Cancel</button>
+        <button class="btn btn-primary" id="pasteBackupConfirmBtn" type="button">Restore Backup</button>
+      </div>
+    </div>
+  </div>
+
   <!-- CATEGORY COLORS MODAL -->
   <div class="modal-backdrop" id="catColorsModal">
     <div class="modal" style="max-height:86vh;overflow-y:auto;">
@@ -832,8 +852,8 @@
     </button>
   </nav>
 
-  <script src="engine.js?v=53"></script>
-  <script src="app.js?v=53"></script>
+  <script src="engine.js?v=54"></script>
+  <script src="app.js?v=54"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
