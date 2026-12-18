@@ -810,9 +810,9 @@ function renderOverview(scoped, a) {
 
   const fmt = SpendEngine.fmtINR;
 
-  // Urgent Credit Card Due-Date Reminder Banner (shows if any card is due within 7 days & unpaid)
+  // Urgent Credit Card Due-Date Reminder Banner (shows ONLY for unpaid cards with spend due within 7 days)
   const ccSummaries = computeCreditCardSummaries(scoped);
-  const dueSoon = ccSummaries.filter(c => c.daysUntilDue !== null && c.daysUntilDue <= 7 && !c.paidThisPeriod);
+  const dueSoon = ccSummaries.filter(c => c.daysUntilDue !== null && c.daysUntilDue <= 7 && !c.paidThisPeriod && c.billedSpend > 0);
   const bannerBox = document.getElementById('dueBannerBox');
   if (bannerBox) {
     if (dueSoon.length > 0) {
@@ -865,22 +865,39 @@ function renderOverview(scoped, a) {
     </div>
   `;
 
-  // 2. Compact 2-Column Mini Widgets (Next Bill + Top Wallet)
-  const nextBillCard = [...ccSummaries].filter(c => c.dueDay && !c.paidThisPeriod).sort((x, y) => (x.daysUntilDue ?? 999) - (y.daysUntilDue ?? 999))[0]
-    || [...ccSummaries].sort((x, y) => y.billedSpend - x.billedSpend)[0];
+  // 2. Compact Mini Widgets (Unpaid CC Bill ONLY if unpaid, else Top Milestone; + Top Wallet)
+  const unpaidBillCard = [...ccSummaries]
+    .filter(c => c.dueDay && !c.paidThisPeriod && c.billedSpend > 0)
+    .sort((x, y) => (x.daysUntilDue ?? 999) - (y.daysUntilDue ?? 999))[0];
+  const topMsCard = [...ccSummaries]
+    .filter(c => c.milestoneTargets?.length > 0)
+    .sort((x, y) => y.milestonePct - x.milestonePct)[0];
   const topWallet = [...(a.walletLedger || [])].sort((x, y) => (y.loaded + y.spent) - (x.loaded + x.spent))[0];
   const topWalletObj = topWallet ? state.wallets.find(x => x.id === topWallet.id) : null;
   const topWalletBal = topWallet ? topWallet.remaining + (Number(topWalletObj?.balanceOffset) || 0) : 0;
   const widgetsEl = document.getElementById('homeWidgetsRow');
   if (widgetsEl) {
+    const leftWidget = unpaidBillCard
+      ? `<div class="home-widget" onclick="switchTab('wallets')">
+           <div class="hw-kicker">⏰ Unpaid CC Bill</div>
+           <div class="hw-main">${escapeHtml(unpaidBillCard.nickname)}</div>
+           <div class="hw-sub" style="color:${unpaidBillCard.daysUntilDue <= 5 ? 'var(--amber)' : 'var(--muted)'};">
+             Due in ${unpaidBillCard.daysUntilDue}d • ${fmt(unpaidBillCard.billedSpend)}
+           </div>
+         </div>`
+      : topMsCard
+        ? `<div class="home-widget" onclick="ccViewMode='milestones'; switchTab('wallets')">
+             <div class="hw-kicker">🎯 Top Milestone</div>
+             <div class="hw-main">${escapeHtml(topMsCard.nickname)}</div>
+             <div class="hw-sub" style="color:${topMsCard.allMilestonesHit ? 'var(--green)' : 'var(--muted)'};">
+               ${topMsCard.allMilestonesHit ? 'All milestones hit ✓' : `${fmtShortINR(topMsCard.milestoneRemaining)} to ${fmtShortINR(topMsCard.nextMilestoneTarget)}`}
+             </div>
+           </div>`
+        : '';
+
+    widgetsEl.style.gridTemplateColumns = leftWidget ? '1fr 1fr' : '1fr';
     widgetsEl.innerHTML = `
-      <div class="home-widget" onclick="switchTab('wallets')">
-        <div class="hw-kicker">⏰ ${nextBillCard?.dueDay ? 'Next CC Bill' : 'Top Card'}</div>
-        <div class="hw-main">${nextBillCard ? escapeHtml(nextBillCard.nickname) : 'No cards yet'}</div>
-        <div class="hw-sub" style="color:${nextBillCard && !nextBillCard.paidThisPeriod && nextBillCard.daysUntilDue <= 5 ? 'var(--amber)' : 'var(--muted)'};">
-          ${nextBillCard ? (nextBillCard.dueDay && !nextBillCard.paidThisPeriod ? `Due in ${nextBillCard.daysUntilDue}d • ${fmt(nextBillCard.billedSpend)}` : `${fmt(nextBillCard.billedSpend)} billed`) : 'Tap to set up'}
-        </div>
-      </div>
+      ${leftWidget}
       <div class="home-widget" onclick="switchTab('wallets')">
         <div class="hw-kicker">🎁 ${topWallet ? escapeHtml(topWallet.name) : 'Wallets'}</div>
         <div class="hw-main">${topWallet ? `${fmt(Math.max(topWalletBal, 0))} left` : '—'}</div>
@@ -900,7 +917,7 @@ function renderOverview(scoped, a) {
         const pct = hasMs ? c.milestonePct : (c.limit > 0 ? Math.min((c.billedSpend / c.limit) * 100, 100) : 0);
         const subTxt = hasMs
           ? (c.allMilestonesHit ? '🎯 Milestone hit' : `${fmtShortINR(c.milestoneRemaining)} to ${fmtShortINR(c.nextMilestoneTarget)}`)
-          : (c.dueDay ? `Due ${ordinal(c.dueDay)}` : `•••• ${c.last4}`);
+          : (c.dueDay && !c.paidThisPeriod && c.billedSpend > 0 ? `Due ${ordinal(c.dueDay)}` : `•••• ${c.last4}`);
         return `
           <div class="mini-cc-tile" style="background:${c.brand.grad};" onclick="filterByCard('${escapeJs(c.last4)}','${escapeJs(c.cycleFrom)}','${escapeJs(c.cycleTo)}')">
             <div class="mini-cc-name">${escapeHtml(c.nickname)}</div>
@@ -1875,11 +1892,11 @@ function renderWallets(a) {
         rightMeta = c.stmtDay ? c.cycleLabel : `${c.txCount} txn(s)`;
       }
       if (ccPeriodOffset < 0) {
-        footLeft = `${escapeHtml(c.cycleLabel)} • ${c.txCount} txn(s)${c.paidThisPeriod ? ` • <span style="color:var(--green);">Paid ${fmt(c.paidAmount)} ✓</span>` : ''}`;
-      } else if (c.dueDay) {
-        if (c.paidThisPeriod) {
-          footLeft = `<span style="color:var(--green);font-weight:600;">Paid ${fmt(c.paidAmount)} ✓</span> • Due ${ordinal(c.dueDay)}`;
-        } else if (c.daysUntilDue <= 2) {
+        footLeft = `${escapeHtml(c.cycleLabel)} • ${c.txCount} txn(s)${c.paidThisPeriod ? ` • <span style="color:var(--green);">Paid ✓</span>` : ''}`;
+      } else if (c.paidThisPeriod) {
+        footLeft = `${escapeHtml(c.cycleLabel)} • <span style="color:var(--green);font-weight:600;">Paid ✓</span>`;
+      } else if (c.dueDay && c.billedSpend > 0) {
+        if (c.daysUntilDue <= 2) {
           footLeft = `<span style="color:var(--red);font-weight:600;">Due ${c.daysUntilDue === 0 ? 'TODAY' : c.daysUntilDue === 1 ? 'TOMORROW' : `in ${c.daysUntilDue}d`} (${ordinal(c.dueDay)})</span>`;
         } else if (c.daysUntilDue <= 5) {
           footLeft = `<span style="color:var(--amber);font-weight:600;">Due in ${c.daysUntilDue}d (${ordinal(c.dueDay)})</span>`;
@@ -1887,7 +1904,7 @@ function renderWallets(a) {
           footLeft = `Due ${ordinal(c.dueDay)} (in ${c.daysUntilDue}d)${c.lastStatementDue > 0 ? ` • Stmt ${fmt(c.lastStatementDue)}` : ''}`;
         }
       } else {
-        footLeft = `${escapeHtml(c.cycleLabel)} • No due date`;
+        footLeft = `${escapeHtml(c.cycleLabel)}${c.billedSpend === 0 ? ' • No unpaid bill' : ''}`;
       }
     }
 
