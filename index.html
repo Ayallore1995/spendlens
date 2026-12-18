@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" href="icon-192.png" />
   <title>SpendLens — Personal Spend & Wallet Tracker</title>
-  <link rel="stylesheet" href="styles.css?v=54" />
+  <link rel="stylesheet" href="styles.css?v=55" />
 </head>
 <body>
   <div class="app-shell">
@@ -256,7 +256,15 @@
           <button class="btn btn-sm" id="ccNextBtn" disabled>Next ▶</button>
         </div>
       </div>
-      <div class="cc-list" id="creditCardsGrid" style="margin-bottom:20px;"></div>
+      <div class="cc-list" id="creditCardsGrid" style="margin-bottom:16px;"></div>
+
+      <div class="card tight-card" id="gyftrTrackerCard" style="margin-bottom:16px;">
+        <div class="section-title" style="margin-bottom:6px;">
+          <span>🏷️ Regalia Gold GyFTR / SmartBuy Caps</span>
+          <button class="btn btn-sm" id="editGyftrCapsBtn" type="button">⚙️ Caps</button>
+        </div>
+        <div id="gyftrTrackerBody"></div>
+      </div>
 
       <div class="card tight-card" style="margin-bottom:12px;">
         <div class="section-title" style="margin-bottom:6px;">
@@ -852,8 +860,8 @@
     </button>
   </nav>
 
-  <script src="engine.js?v=54"></script>
-  <script src="app.js?v=54"></script>
+  <script src="engine.js?v=55"></script>
+  <script src="app.js?v=55"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});

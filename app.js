@@ -801,6 +801,8 @@ function renderOverview(scoped, a) {
   const nextBillCard = [...ccSummaries].filter(c => c.dueDay && !c.paidThisPeriod).sort((x, y) => (x.daysUntilDue ?? 999) - (y.daysUntilDue ?? 999))[0]
     || [...ccSummaries].sort((x, y) => y.billedSpend - x.billedSpend)[0];
   const topWallet = [...(a.walletLedger || [])].sort((x, y) => (y.loaded + y.spent) - (x.loaded + x.spent))[0];
+  const topWalletObj = topWallet ? state.wallets.find(x => x.id === topWallet.id) : null;
+  const topWalletBal = topWallet ? topWallet.remaining + (Number(topWalletObj?.balanceOffset) || 0) : 0;
   const widgetsEl = document.getElementById('homeWidgetsRow');
   if (widgetsEl) {
     widgetsEl.innerHTML = `
@@ -813,7 +815,7 @@ function renderOverview(scoped, a) {
       </div>
       <div class="home-widget" onclick="switchTab('wallets')">
         <div class="hw-kicker">🎁 ${topWallet ? escapeHtml(topWallet.name) : 'Wallets'}</div>
-        <div class="hw-main">${topWallet ? `${fmt(Math.max(topWallet.remaining, 0))} left` : '—'}</div>
+        <div class="hw-main">${topWallet ? `${fmt(Math.max(topWalletBal, 0))} left` : '—'}</div>
         <div class="hw-sub">${topWallet ? `${fmt(topWallet.spent)} spent • ${fmt(topWallet.loaded)} loaded` : 'Gift card ledger'}</div>
       </div>
     `;
@@ -1851,8 +1853,14 @@ function renderWallets(a) {
     `;
   }).join('') || '<div class="card" style="color:var(--muted);font-size:13px;">No credit cards detected yet. Tap + Add Card to track due dates & milestones.</div>';
 
+  // 1b. Render Regalia Gold GyFTR / SmartBuy Monthly Voucher Cap Tracker
+  renderGyftrTracker();
+
   // 2. Render Wallets & Gift Cards
   document.getElementById('walletGrid').innerHTML = a.walletLedger.map(w => {
+    const wObj = state.wallets.find(x => x.id === w.id);
+    const offset = Number(wObj?.balanceOffset) || 0;
+    const adjustedBal = w.remaining + offset;
     const cats = Object.entries(w.catBreakdown)
       .sort((x, y) => y[1] - x[1])
       .map(([c, amt]) => `<span class="kpi-badge badge-muted" style="margin-right:4px;">${escapeHtml(c)}: ${fmt(amt)}</span>`)
@@ -1860,12 +1868,15 @@ function renderWallets(a) {
 
     return `
       <div class="card wallet-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
           <strong>${escapeHtml(w.name)}</strong>
-          <select class="input" style="font-size:12px;padding:4px 8px;" onchange="setWalletMode('${w.id}', this.value)">
-            <option value="on_spend" ${w.mode === 'on_spend' ? 'selected' : ''}>Count on actual spend</option>
-            <option value="on_purchase" ${w.mode === 'on_purchase' ? 'selected' : ''}>Count on voucher purchase</option>
-          </select>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button class="btn btn-sm" type="button" onclick="calibrateWalletBalance('${escapeJs(w.id)}', ${Math.round(w.remaining)}, ${Math.round(adjustedBal)})">✏️ Set Balance</button>
+            <select class="input" style="font-size:11.5px;padding:4px 7px;" onchange="setWalletMode('${w.id}', this.value)">
+              <option value="on_spend" ${w.mode === 'on_spend' ? 'selected' : ''}>Count on actual spend</option>
+              <option value="on_purchase" ${w.mode === 'on_purchase' ? 'selected' : ''}>Count on voucher purchase</option>
+            </select>
+          </div>
         </div>
         <div class="wallet-stats">
           <div>
@@ -1877,8 +1888,8 @@ function renderWallets(a) {
             <div class="wallet-stat-val" style="color:var(--accent);">${fmt(w.spent)}</div>
           </div>
           <div>
-            <div class="wallet-stat-lbl">Est. Balance</div>
-            <div class="wallet-stat-val" style="color:${w.remaining >= 0 ? 'var(--green)' : 'var(--amber)'};">${fmt(w.remaining)}</div>
+            <div class="wallet-stat-lbl">${offset !== 0 ? 'Calibrated Bal' : 'Est. Balance'}</div>
+            <div class="wallet-stat-val" style="color:${adjustedBal >= 0 ? 'var(--green)' : 'var(--amber)'};">${fmt(adjustedBal)}</div>
           </div>
         </div>
         <div>
@@ -1928,6 +1939,150 @@ function setWalletMode(walletId, mode) {
     reclassifyAndRender();
     showToast(`Updated ${w.name} tracking mode.`);
   }
+}
+
+function calibrateWalletBalance(walletId, rawRemaining, currentAdjusted) {
+  const w = state.wallets.find(x => x.id === walletId);
+  if (!w) return;
+  const input = prompt(`Enter your actual current ${w.name} balance (₹).\n(Leave blank or cancel to keep as-is; enter "reset" to clear calibration.)`, String(Math.max(0, currentAdjusted)));
+  if (input === null) return;
+  const trimmed = input.trim().toLowerCase();
+  if (trimmed === 'reset') {
+    delete w.balanceOffset;
+    saveState();
+    renderAll();
+    showToast(`Reset ${w.name} balance calibration.`);
+    return;
+  }
+  const actual = parseFloat(trimmed.replace(/[₹,]/g, ''));
+  if (!Number.isFinite(actual)) return showToast('Enter a valid number.');
+  w.balanceOffset = Math.round(actual - rawRemaining);
+  saveState();
+  renderAll();
+  showToast(`Calibrated ${w.name} balance to ${SpendEngine.fmtINR(actual)} ✓`);
+}
+
+function getGyftrCaps() {
+  try {
+    return {
+      voucherCap: 28125, // Regalia Gold 5X GyFTR cap: 3,000 bonus RP/mo (16 bonus RP per ₹150)
+      smartbuyCap: 37500, // Regalia Gold overall SmartBuy cap: 4,000 bonus RP/mo
+      amazonPayCap: 10000, // GyFTR monthly Amazon Pay voucher cap
+      ...(JSON.parse(localStorage.getItem('spendlens_gyftr_caps') || '{}'))
+    };
+  } catch {
+    return { voucherCap: 28125, smartbuyCap: 37500, amazonPayCap: 10000 };
+  }
+}
+
+function renderGyftrTracker() {
+  const box = document.getElementById('gyftrTrackerBody');
+  if (!box) return;
+  const fmt = SpendEngine.fmtINR;
+  const caps = getGyftrCaps();
+
+  // Always track current calendar month (HDFC SmartBuy / GyFTR caps reset on the 1st of every month!)
+  const now = new Date();
+  const curYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const curMonthLabel = `${MONTH_NAMES[now.getMonth()]} ${now.getFullYear()}`;
+
+  const monthTx = (state.transactions || []).filter(t => !t.duplicateOf && t.drcr === 'DR' && t.date && t.date.slice(0, 7) === curYm);
+  const isVoucherTx = (t) =>
+    t.kind === 'wallet_topup' ||
+    /GYFTR|SMARTBUY|WOOHOO|ISHOP|PARK\+|MAXIMIZE/i.test(`${t.place || ''} ${t.note || ''}`);
+
+  // Identify Regalia Gold card (nickname contains Regalia, or HDFC credit card)
+  const isRegaliaCard = (t) => {
+    const acct = t.account || '';
+    const { cfg } = findCardConfig(acct);
+    if (cfg?.nickname && /regalia/i.test(cfg.nickname)) return true;
+    // If no card is nicknamed Regalia yet, treat any HDFC credit card as Regalia
+    const anyNickRegalia = Object.values(state.creditCards || {}).some(c => /regalia/i.test(c?.nickname || ''));
+    return !anyNickRegalia && /hdfc/i.test(acct) && /credit/i.test(acct);
+  };
+
+  const voucherTxs = monthTx.filter(isVoucherTx);
+  const regaliaVouchers = voucherTxs.filter(isRegaliaCard);
+
+  const regaliaVoucherTotal = regaliaVouchers.reduce((s, t) => s + t.amount, 0);
+  const regaliaLeft = Math.max(caps.voucherCap - regaliaVoucherTotal, 0);
+  const regaliaPct = Math.min((regaliaVoucherTotal / Math.max(caps.voucherCap, 1)) * 100, 100);
+  const bonusRpEarned = Math.min(Math.floor(regaliaVoucherTotal / 150) * 16, 3000);
+
+  // Per-brand breakdown on Regalia Gold + across all cards
+  const brandTotals = {};
+  const cardTotals = {};
+  for (const t of voucherTxs) {
+    let brand = 'Other GyFTR';
+    const hay = `${t.walletId || ''} ${t.place || ''} ${t.note || ''} ${(t.flags || []).join(' ')}`.toUpperCase();
+    if (hay.includes('AMAZON_PAY') || hay.includes('AMAZON PAY')) brand = 'Amazon Pay';
+    else if (hay.includes('SWIGGY')) brand = 'Swiggy Money';
+    else if (hay.includes('ZOMATO')) brand = 'Zomato';
+    else if (hay.includes('UBER')) brand = 'Uber';
+    else if (hay.includes('FLIPKART')) brand = 'Flipkart';
+    else if (hay.includes('MYNTRA')) brand = 'Myntra';
+    else if (hay.includes('BLINKIT') || hay.includes('BIGBASKET')) brand = 'Grocery Voucher';
+
+    brandTotals[brand] = (brandTotals[brand] || 0) + t.amount;
+    const { cfg } = findCardConfig(t.account || '');
+    const cardLabel = cfg?.nickname || t.account || 'Other';
+    cardTotals[cardLabel] = (cardTotals[cardLabel] || 0) + t.amount;
+  }
+
+  const amzPayTotal = brandTotals['Amazon Pay'] || 0;
+  const amzPayLeft = Math.max(caps.amazonPayCap - amzPayTotal, 0);
+  const amzPayPct = Math.min((amzPayTotal / Math.max(caps.amazonPayCap, 1)) * 100, 100);
+
+  const barCol = (pct) => pct >= 100 ? 'var(--red)' : pct >= 80 ? 'var(--amber)' : 'var(--accent)';
+
+  const brandChips = Object.entries(brandTotals)
+    .sort((x, y) => y[1] - x[1])
+    .map(([b, amt]) => `<span class="kpi-badge badge-purple" style="margin-right:4px;">${escapeHtml(b)}: ${fmt(amt)}</span>`)
+    .join('') || '<span style="font-size:11.5px;color:var(--muted);">No gift card purchases detected this month yet.</span>';
+
+  const cardChips = Object.entries(cardTotals)
+    .sort((x, y) => y[1] - x[1])
+    .map(([c, amt]) => `<span class="kpi-badge badge-muted" style="margin-right:4px;">💳 ${escapeHtml(c)}: ${fmt(amt)}</span>`)
+    .join('');
+
+  box.innerHTML = `
+    <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px;">
+      Calendar month: <strong>${escapeHtml(curMonthLabel)}</strong> (resets 1st of month) • Est. 5X Bonus: <strong>${bonusRpEarned.toLocaleString('en-IN')} / 3,000 RP</strong>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:9px;">
+      <div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
+          <span><strong>Regalia Gold 5X GyFTR Cap</strong></span>
+          <span><strong>${fmt(regaliaVoucherTotal)}</strong> / ${fmt(caps.voucherCap)}</span>
+        </div>
+        <div class="cc-bar-track" style="height:6px;">
+          <div class="cc-bar-fill" style="width:${Math.max(regaliaPct, regaliaVoucherTotal > 0 ? 3 : 0).toFixed(1)}%;background:${barCol(regaliaPct)};"></div>
+        </div>
+        <div style="font-size:11px;color:${regaliaLeft === 0 ? 'var(--red)' : 'var(--muted)'};margin-top:2px;">
+          ${regaliaLeft === 0 ? '⚠️ 5X bonus cap reached — extra vouchers earn 1X base only' : `${fmt(regaliaLeft)} more eligible for 5X RPs this month (overall SmartBuy cap: ${fmt(caps.smartbuyCap)})`}
+        </div>
+      </div>
+
+      <div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
+          <span><strong>Amazon Pay Monthly Limit</strong></span>
+          <span><strong>${fmt(amzPayTotal)}</strong> / ${fmt(caps.amazonPayCap)}</span>
+        </div>
+        <div class="cc-bar-track" style="height:6px;">
+          <div class="cc-bar-fill" style="width:${Math.max(amzPayPct, amzPayTotal > 0 ? 3 : 0).toFixed(1)}%;background:${barCol(amzPayPct)};"></div>
+        </div>
+        <div style="font-size:11px;color:var(--muted);margin-top:2px;">
+          ${amzPayLeft === 0 ? '⚠️ ₹10k Amazon Pay monthly limit reached' : `${fmt(amzPayLeft)} left in Amazon Pay vouchers this month`}
+        </div>
+      </div>
+
+      <div style="padding-top:4px;border-top:1px solid var(--border);">
+        <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Gift cards bought this month (by brand &amp; card):</div>
+        <div>${brandChips}</div>
+        ${cardChips ? `<div style="margin-top:4px;">${cardChips}</div>` : ''}
+      </div>
+    </div>
+  `;
 }
 
 // =========================================================================
@@ -2706,6 +2861,23 @@ document.addEventListener('DOMContentLoaded', () => {
   // Clean up any legacy Gemini API key if previously stored
   localStorage.removeItem('spendlens_gemini_key');
   localStorage.removeItem('spendlens_ai_chat');
+
+  // Edit Regalia Gold GyFTR / SmartBuy Caps
+  document.getElementById('editGyftrCapsBtn')?.addEventListener('click', () => {
+    const cur = getGyftrCaps();
+    const vCap = prompt('Regalia Gold Monthly GyFTR 5X Cap (₹) — default 28125 (3,000 bonus RP):', String(cur.voucherCap));
+    if (vCap === null) return;
+    const aCap = prompt('Monthly Amazon Pay Voucher Cap (₹) — default 10000:', String(cur.amazonPayCap));
+    if (aCap === null) return;
+    const updated = {
+      voucherCap: Math.max(parseFloat(vCap) || 28125, 1000),
+      smartbuyCap: cur.smartbuyCap || 37500,
+      amazonPayCap: Math.max(parseFloat(aCap) || 10000, 1000)
+    };
+    localStorage.setItem('spendlens_gyftr_caps', JSON.stringify(updated));
+    renderGyftrTracker();
+    showToast('Updated Regalia Gold GyFTR caps ✓');
+  });
 
   // Local System Tray Notifications
   initNotificationsUI();
