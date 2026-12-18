@@ -199,6 +199,40 @@ const SpendDB = (() => {
   return { get, set };
 })();
 
+function normalizeRulesList(rawRules) {
+  const builtinById = new Map(SpendEngine.DEFAULT_RULES.map(r => [r.id, r]));
+  const savedRules = (Array.isArray(rawRules) && rawRules.length ? rawRules : [...SpendEngine.DEFAULT_RULES])
+    .filter(r => r && r.id !== 'r_food' && r.id !== 'r_travel')
+    .map(r => builtinById.has(r.id) ? builtinById.get(r.id) : r);
+  const savedIds = new Set(savedRules.map(r => r.id));
+  const newBuiltins = SpendEngine.DEFAULT_RULES.filter(r => !savedIds.has(r.id));
+  return [...newBuiltins, ...savedRules];
+}
+
+function normalizeWalletsList(rawWallets) {
+  const list = Array.isArray(rawWallets) && rawWallets.length
+    ? rawWallets.map(w => {
+        const clean = { ...w };
+        // Drop legacy period-dependent balanceOffset (replaced by period-proof anchorBalance + anchorTxIds)
+        delete clean.balanceOffset;
+        if ((clean.id === 'swiggy_money' || clean.id === 'zomato_credits') && clean.defaultCategory === 'FOOD & DRINKS') {
+          clean.defaultCategory = 'ONLINE FOOD';
+        }
+        if (clean.id === 'uber_cash' && clean.defaultCategory === 'TRAVEL') {
+          clean.defaultCategory = 'CAB / AUTO / COMMUTE';
+        }
+        return clean;
+      })
+    : SpendEngine.DEFAULT_WALLETS.map(w => ({ ...w }));
+  if (!list.some(w => w.id === 'bigbasket_wallet')) {
+    list.splice(1, 0, { id: 'bigbasket_wallet', name: 'BigBasket Wallet', mode: 'on_spend', defaultCategory: 'GROCERIES' });
+  }
+  if (!list.some(w => w.id === 'other_vouchers')) {
+    list.push({ id: 'other_vouchers', name: 'Other Gift Cards (GyFTR)', mode: 'on_purchase', defaultCategory: 'SHOPPING' });
+  }
+  return list;
+}
+
 async function loadState() {
   try {
     let parsed = await SpendDB.get(STORAGE_KEY);
@@ -213,32 +247,9 @@ async function loadState() {
     if (parsed) {
       state.ownerName = parsed.ownerName || '';
       state.rawTransactions = parsed.rawTransactions || [];
-      // Refresh built-in rules to latest patterns while preserving all user-created custom rules
-      const builtinById = new Map(SpendEngine.DEFAULT_RULES.map(r => [r.id, r]));
-      const savedRules = (parsed.rules && parsed.rules.length ? parsed.rules : [...SpendEngine.DEFAULT_RULES])
-        .filter(r => r.id !== 'r_food' && r.id !== 'r_travel')
-        .map(r => builtinById.has(r.id) ? builtinById.get(r.id) : r);
-      const savedIds = new Set(savedRules.map(r => r.id));
-      const newBuiltins = SpendEngine.DEFAULT_RULES.filter(r => !savedIds.has(r.id));
-      state.rules = [...newBuiltins, ...savedRules];
+      state.rules = normalizeRulesList(parsed.rules);
       state.merchantMemory = parsed.merchantMemory || {};
-      state.wallets = parsed.wallets && parsed.wallets.length
-        ? parsed.wallets.map(w => {
-            if ((w.id === 'swiggy_money' || w.id === 'zomato_credits') && w.defaultCategory === 'FOOD & DRINKS') {
-              return { ...w, defaultCategory: 'ONLINE FOOD' };
-            }
-            if (w.id === 'uber_cash' && w.defaultCategory === 'TRAVEL') {
-              return { ...w, defaultCategory: 'CAB / AUTO / COMMUTE' };
-            }
-            return w;
-          })
-        : [...SpendEngine.DEFAULT_WALLETS];
-      if (!state.wallets.some(w => w.id === 'bigbasket_wallet')) {
-        state.wallets.splice(1, 0, { id: 'bigbasket_wallet', name: 'BigBasket Wallet', mode: 'on_spend', defaultCategory: 'GROCERIES' });
-      }
-      if (!state.wallets.some(w => w.id === 'other_vouchers')) {
-        state.wallets.push({ id: 'other_vouchers', name: 'Other Gift Cards (GyFTR)', mode: 'on_purchase', defaultCategory: 'SHOPPING' });
-      }
+      state.wallets = normalizeWalletsList(parsed.wallets);
       state.creditCards = parsed.creditCards || {};
       state.hiddenCards = Array.isArray(parsed.hiddenCards) ? parsed.hiddenCards : [];
       state.categoryColors = parsed.categoryColors || {};
@@ -779,7 +790,7 @@ function populateMonthFilter() {
 
 function renderAll() {
   lastScoped = getScopedTransactions();
-  lastAnalytics = SpendEngine.computeAnalytics(lastScoped, state.wallets);
+  lastAnalytics = SpendEngine.computeAnalytics(lastScoped, state.wallets, state.transactions);
   txRenderLimit = 50;
   merchantRenderLimit = 40;
   document.getElementById('txCountBadge').textContent = lastScoped.length ? `(${lastScoped.length})` : '';
@@ -876,9 +887,10 @@ function renderOverview(scoped, a) {
   const topMsCard = [...ccSummaries]
     .filter(c => c.milestoneTargets?.length > 0)
     .sort((x, y) => y.milestonePct - x.milestonePct)[0];
-  const topWallet = [...(a.walletLedger || [])].sort((x, y) => (y.loaded + y.spent) - (x.loaded + x.spent))[0];
-  const topWalletObj = topWallet ? state.wallets.find(x => x.id === topWallet.id) : null;
-  const topWalletBal = topWallet ? topWallet.remaining + (Number(topWalletObj?.balanceOffset) || 0) : 0;
+  const walletCandidates = (a.walletLedger || []).filter(w => w.id !== 'other_vouchers');
+  const topWallet = [...walletCandidates].sort((x, y) => (y.loaded + y.spent + Math.max(y.liveBalance || 0, 0)) - (x.loaded + x.spent + Math.max(x.liveBalance || 0, 0)))[0]
+    || (a.walletLedger || [])[0];
+  const topWalletBal = topWallet ? (Number.isFinite(topWallet.liveBalance) ? topWallet.liveBalance : topWallet.remaining) : 0;
   const widgetsEl = document.getElementById('homeWidgetsRow');
   if (widgetsEl) {
     const leftWidget = unpaidBillCard
@@ -1999,20 +2011,18 @@ function renderWallets(a) {
   // 2. Render Wallets & Gift Cards (hide empty Other Gift Cards placeholder when ₹0 loaded & ₹0 spent)
   const visibleWallets = a.walletLedger.filter(w => w.id !== 'other_vouchers' || w.loaded > 0 || w.spent > 0);
   document.getElementById('walletGrid').innerHTML = visibleWallets.map(w => {
-    const wObj = state.wallets.find(x => x.id === w.id);
-    const offset = Number(wObj?.balanceOffset) || 0;
-    const adjustedBal = w.remaining + offset;
+    const liveBal = Number.isFinite(w.liveBalance) ? w.liveBalance : w.remaining;
     const cats = Object.entries(w.catBreakdown)
       .sort((x, y) => y[1] - x[1])
       .map(([c, amt]) => `<span class="kpi-badge badge-muted" style="margin-right:4px;">${escapeHtml(c)}: ${fmt(amt)}</span>`)
-      .join('') || '<span style="font-size:12px;color:var(--muted);">No wallet debits recorded yet</span>';
+      .join('') || '<span style="font-size:12px;color:var(--muted);">No wallet debits in this period</span>';
 
     return `
       <div class="card wallet-card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
           <strong>${escapeHtml(w.name)}</strong>
           <div style="display:flex;gap:6px;align-items:center;">
-            <button class="btn btn-sm" type="button" onclick="calibrateWalletBalance('${escapeJs(w.id)}', ${Math.round(w.remaining)}, ${Math.round(adjustedBal)})">✏️ Set Balance</button>
+            <button class="btn btn-sm" type="button" onclick="calibrateWalletBalance('${escapeJs(w.id)}', ${Math.round(liveBal)})">✏️ Set Balance</button>
             <select class="input" style="font-size:11.5px;padding:4px 7px;" onchange="setWalletMode('${w.id}', this.value)">
               <option value="on_spend" ${w.mode === 'on_spend' ? 'selected' : ''}>Count on actual spend</option>
               <option value="on_purchase" ${w.mode === 'on_purchase' ? 'selected' : ''}>Count on voucher purchase</option>
@@ -2029,8 +2039,8 @@ function renderWallets(a) {
             <div class="wallet-stat-val" style="color:var(--accent);">${fmt(w.spent)}</div>
           </div>
           <div>
-            <div class="wallet-stat-lbl">${offset !== 0 ? 'Calibrated Bal' : 'Est. Balance'}</div>
-            <div class="wallet-stat-val" style="color:${adjustedBal >= 0 ? 'var(--green)' : 'var(--amber)'};">${fmt(adjustedBal)}</div>
+            <div class="wallet-stat-lbl">${w.isAnchored ? 'Current Bal ✓' : 'Current Bal'}</div>
+            <div class="wallet-stat-val" style="color:${liveBal >= 0 ? 'var(--green)' : 'var(--amber)'};">${fmt(liveBal)}</div>
           </div>
         </div>
         <div>
@@ -2084,15 +2094,15 @@ function setWalletMode(walletId, mode) {
 
 let calibratingWallet = null;
 
-function calibrateWalletBalance(walletId, rawRemaining, currentAdjusted) {
+function calibrateWalletBalance(walletId, currentLiveBal) {
   const w = state.wallets.find(x => x.id === walletId);
   if (!w) return;
-  calibratingWallet = { id: walletId, rawRemaining };
+  calibratingWallet = { id: walletId };
   document.getElementById('walletBalModalTitle').textContent = `✏️ ${w.name} Balance`;
   document.getElementById('walletBalModalSub').textContent =
-    `Auto-calculated from this period: ${SpendEngine.fmtINR(rawRemaining)}. Enter your exact current balance in ${w.name} to lock it in:`;
+    `Enter your exact live balance in ${w.name} today — future loads & spends will auto-adjust from here across all periods:`;
   const inp = document.getElementById('walletBalInput');
-  inp.value = String(Math.max(0, Math.round(currentAdjusted)));
+  inp.value = String(Math.max(0, Math.round(currentLiveBal)));
   document.getElementById('walletBalModal').classList.add('open');
   setTimeout(() => inp.focus(), 50);
 }
@@ -2352,9 +2362,9 @@ function handleFiles(files) {
           const data = JSON.parse(text);
           if (data.rawTransactions) {
             state.ownerName = data.ownerName || state.ownerName;
-            state.rules = data.rules || state.rules;
-            state.merchantMemory = data.merchantMemory || state.merchantMemory;
-            state.wallets = data.wallets || state.wallets;
+            state.rules = normalizeRulesList(data.rules || state.rules);
+            state.merchantMemory = { ...state.merchantMemory, ...(data.merchantMemory || {}) };
+            state.wallets = normalizeWalletsList(data.wallets || state.wallets);
             if (data.creditCards) state.creditCards = data.creditCards;
             if (Array.isArray(data.hiddenCards)) state.hiddenCards = data.hiddenCards;
             if (data.categoryColors) state.categoryColors = data.categoryColors;
@@ -2907,9 +2917,9 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const data = JSON.parse(txt);
       if (data.ownerName) state.ownerName = data.ownerName;
-      if (Array.isArray(data.rules) && data.rules.length) state.rules = data.rules;
+      if (Array.isArray(data.rules) && data.rules.length) state.rules = normalizeRulesList(data.rules);
       if (data.merchantMemory) state.merchantMemory = { ...state.merchantMemory, ...data.merchantMemory };
-      if (Array.isArray(data.wallets) && data.wallets.length) state.wallets = data.wallets;
+      if (Array.isArray(data.wallets) && data.wallets.length) state.wallets = normalizeWalletsList(data.wallets);
       if (data.creditCards) state.creditCards = { ...state.creditCards, ...data.creditCards };
       if (Array.isArray(data.hiddenCards)) state.hiddenCards = data.hiddenCards;
       if (data.categoryColors) state.categoryColors = { ...state.categoryColors, ...data.categoryColors };
@@ -3007,7 +3017,12 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('walletBalResetBtn')?.addEventListener('click', () => {
     if (!calibratingWallet) return;
     const w = state.wallets.find(x => x.id === calibratingWallet.id);
-    if (w) delete w.balanceOffset;
+    if (w) {
+      delete w.anchorBalance;
+      delete w.anchorDate;
+      delete w.anchorTxIds;
+      delete w.balanceOffset;
+    }
     closeWalBal();
     saveState();
     renderAll();
@@ -3018,11 +3033,16 @@ document.addEventListener('DOMContentLoaded', () => {
     const w = state.wallets.find(x => x.id === calibratingWallet.id);
     const val = parseFloat(document.getElementById('walletBalInput').value);
     if (!w || !Number.isFinite(val)) return showToast('Enter a valid rupee amount.');
-    w.balanceOffset = Math.round(val - calibratingWallet.rawRemaining);
+    w.anchorBalance = Math.round(val * 100) / 100;
+    w.anchorDate = toIsoDate(new Date());
+    w.anchorTxIds = (state.transactions || [])
+      .filter(t => !t.duplicateOf && t.walletId === w.id && (t.kind === 'wallet_topup' || t.kind === 'wallet_spend'))
+      .map(t => t.id);
+    delete w.balanceOffset;
     closeWalBal();
     saveState();
     renderAll();
-    showToast(`Set ${w.name} balance to ${SpendEngine.fmtINR(val)} ✓`);
+    showToast(`Locked ${w.name} balance to ${SpendEngine.fmtINR(val)} ✓`);
   });
 
   // Edit Regalia Gold GyFTR / SmartBuy Caps
@@ -3330,7 +3350,7 @@ function buildAiExportData(includeTransactions = true) {
 
   const active = (aiScoped || []).filter(t => !t.duplicateOf);
   const spends = active.filter(t => t.countsAsSpend);
-  const a = SpendEngine.computeAnalytics(aiScoped, state.wallets);
+  const a = SpendEngine.computeAnalytics(aiScoped, state.wallets, state.transactions);
 
   const isOneOff = (t) => outlierThreshold > 0 && t.amount > outlierThreshold;
   const recurringSpends = spends.filter(t => !isOneOff(t));

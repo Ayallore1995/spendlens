@@ -229,10 +229,15 @@ const SpendEngine = (() => {
     if (a.includes('SBI')) return 'SBI';
     if (a.includes('AXIS')) return 'Axis';
     if (a.includes('DCB')) return 'DCB';
-    if (a.includes('BOB')) return 'BoB';
-    if (a.includes('AU ')) return 'AU';
+    if (a.includes('BOB') || a.includes('BARODA')) return 'BoB';
+    if (/\bAU\b/.test(a)) return 'AU';
     if (a.includes('HSBC')) return 'HSBC';
+    if (a.includes('AMEX') || a.includes('AMERICAN EXPRESS')) return 'AmEx';
+    if (a.includes('IDFC')) return 'IDFC';
+    if (a.includes('KOTAK')) return 'Kotak';
+    if (a.includes('INDUSIND')) return 'IndusInd';
     if (a.includes('SWIGGY MONEY')) return 'Swiggy Money';
+    if (a.includes('BIGBASKET WALLET')) return 'BigBasket Wallet';
     if (a.includes('AMAZON PAY')) return 'Amazon Pay';
     return account || 'Other';
   }
@@ -328,12 +333,285 @@ const SpendEngine = (() => {
     return { ownerName, transactions };
   }
 
-  function normalizeMerchantKey(place) {
-    return (place || '')
-      .toUpperCase()
-      .replace(/^RAZ\*/, '')
+  // =========================================================================
+  // Financial Entity / Merchant NER & Canonical Display Name Cleaner
+  //   - Strips payment-gateway prefixes (RAZ*, PAY*, PHP*, PAYU*, ING*, POS, etc.)
+  //   - Splits concatenated CamelCase / gateway tokens (RAZTrinityChristmas -> TRINITY CHRISTMAS)
+  //   - Maps noisy corporate legal billing names to clean consumer brands (FSN ECOMMERCE -> NYKAA, etc.)
+  //   - Detects & blocks generic alert subject lines ("Transaction Alert...", "A payment was made...", etc.)
+  //   - Multi-pass contextual NER slot + Gazetteer extractor for Indian bank emails
+  // =========================================================================
+  const GENERIC_ALERT_RE = /(?:transaction\s+alert|payment\s+alert|a\s+payment\s+was\s+made|you\s+have\s+done\s+a\s+upi\s+txn|view:\s*account\s+update|(?:inr|rs\.?|₹)\s*[\d.,]+\s*(?:was\s+)?(?:spent|debited|paid)\s+on\s+(?:your\s+)?(?:credit\s+|debit\s+)?card|debited\s+via\s+(?:credit|debit)\s+card|(?:imps|neft|rtgs)\s+transaction\s+through|debit\s+intimation|credit\s+intimation|account\s+alert|card\s+alert|^debit$|^credit$|^transaction\s+success$|^alert$|^intimation$|^dear\s+(?:customer|cardholder))/i;
+
+  const PROMO_OR_SPAM_PLACE_RE = /(?:is\s+ready\s+to\s+be\s+credited|one\s+tap\s*=.*cashback|exclusive\s+invite|travel\s+with\s+crew|life\s+cover|get\s+up\s*to\s+rs|lowered\s+rate|dear\s+millennia\s+cardholder|tap\s+your\s+way\s+to\s+savings|up\s*to\s+rs\.?\s*\d+\s+vouchers|exclusive\s+voucher\s+for|important\s+information|important\s+update|important\s+notice)/i;
+
+  // Ordered brand canonicalization rules (corporate / truncated billing descriptors -> clean brand)
+  const BRAND_CANONICAL_MAP = [
+    [/^(?:SWIGGY\s*INSTAMART.*|INSTAMART.*)$/i, 'SWIGGY INSTAMART'],
+    [/^(?:SWIGGY\s+—\s+.+)$/i, null], // preserve "SWIGGY — RESTAURANT"
+    [/^(?:ZOMATO\s+—\s+.+)$/i, null], // preserve "ZOMATO — RESTAURANT"
+    [/^(?:GYFTR\s+—\s+.+)$/i, null], // preserve "GYFTR — BRAND"
+    [/^(?:BUNDL\s*TECHNOLOG.*|SWIGGY\s*(?:LIMITED|LTD|PVT.*|PRIVATE.*|FOOD.*|E\s*COM.*)|(?:RAZORPAY|CASHFREE|PAYU)\*SW(?:IGGY)?.*)$/i, 'SWIGGY'],
+    [/^(?:ETERNAL\s*LIMITED.*|ZOMATO\s*(?:LIMITED|LTD|PVT.*|PRIVATE.*|MEDIA.*|INDIA.*))$/i, 'ZOMATO'],
+    [/^(?:INNOVATIVE\s*RETAIL.*|BIG\s*BASKET.*|BB\s*NOW.*)$/i, 'BIGBASKET'],
+    [/^(?:BLINK\s*COMMERCE.*|GROFERS.*|BLINKIT.*)$/i, 'BLINKIT'],
+    [/^(?:KIRANA\s*KART.*|ZEPTO.*)$/i, 'ZEPTO'],
+    [/^(?:FSN\s*ECOMMERCE.*|NYKAA.*)$/i, 'NYKAA'],
+    [/^(?:MEESHO\s*TECHNOLOG.*|FASHNEAR\s*TECHNOLOG.*)$/i, 'MEESHO'],
+    [/^(?:AMAZON\s*PAY\s*INDIA.*|AMAZONPAYINDIA.*|AMAZON\s*PAY\s*IN\s+[A-Z])$/i, 'AMAZON PAY'],
+    [/^(?:ASSPL\b.*|AMAZON\s*SELLER\s*SERVICES.*|AMAZON\s*RETAIL\s*INDIA.*|AMAZON\s*INDIA.*|AMAZONIN)$/i, 'AMAZON'],
+    [/^(?:FRESH\s*TO\s*HOME.*|FRESH2HOME.*)$/i, 'FRESHTOHOME'],
+    [/^(?:FLIPKART\s*INTERNET.*|FLIPKART\s*INDIA.*)$/i, 'FLIPKART'],
+    [/^(?:MYNTRA\s*DESIGNS.*|MYNTRA\s*JABONG.*)$/i, 'MYNTRA'],
+    [/^(?:ING\s*\*?\s*IKEA.*|IKEA\s*INDIA.*)$/i, 'IKEA'],
+    [/^(?:UNIQLO\s*INDIA.*)$/i, 'UNIQLO'],
+    [/^(?:DECATHLON\s*SPORTS.*)$/i, 'DECATHLON'],
+    [/^(?:URBAN\s*CLAP.*|URBAN\s*COMPANY.*|URBANPANY.*)$/i, 'URBAN COMPANY'],
+    [/^(?:ROPPEN\s*TRANSPORTATION.*)$/i, 'RAPIDO'],
+    [/^(?:UBER\s*INDIA.*)$/i, 'UBER'],
+    [/^(?:ANI\s*TECHNOLOGIES.*)$/i, 'OLA'],
+    [/^(?:BLU[\s\-]*SMART\s*MOBILITY.*)$/i, 'BLUSMART'],
+    [/^(?:REDBUS\s*INDIA.*|IBIBO\s*GROUP.*)$/i, 'REDBUS'],
+    [/^(?:MAKEMYTRIP\s*INDIA.*)$/i, 'MAKEMYTRIP'],
+    [/^(?:INTERGLOBE\s*AVIATION.*|INDIGO\s*AIRLINES.*)$/i, 'INDIGO AIRLINES'],
+    [/^(?:INDIAN\s*RAILWAY\s*CATERING.*|IRCTC\b.*)$/i, 'IRCTC'],
+    [/^(?:EATCLUB\s*BRANDS.*)$/i, 'EATCLUB'],
+    [/^(?:JUBILANT\s*FOODWORKS.*|JUBILANTFOOD.*)$/i, "DOMINO'S"],
+    [/^(?:HARDCASTLE\s*RESTAURANTS.*)$/i, "MCDONALD'S"],
+    [/^(?:TATA\s*STARBUCKS.*)$/i, 'STARBUCKS'],
+    [/^(?:TATA\s*1MG.*)$/i, 'TATA 1MG'],
+    [/^(?:APOLLO\s*PHARMAC.*)$/i, 'APOLLO PHARMACY'],
+    [/^(?:DELIGHTFUL\s*GOURMET.*|LICIOUS.*)$/i, 'LICIOUS'],
+    [/^(?:GOOGLE\s*INDIA\s*DIGITAL.*)$/i, 'GOOGLE PLAY / PAY'],
+    [/^(?:ANTHROPIC\s*\*?\s*CLAUDE.*)$/i, 'ANTHROPIC CLAUDE'],
+    [/^(?:ZERODHA\s*BROKING.*)$/i, 'ZERODHA'],
+    [/^(?:NEXTBILLION\s*TECHNOLOGY.*)$/i, 'GROWW'],
+    [/^(?:BHARTI\s*AIRTEL.*|AIRTEL\s+IN)$/i, 'AIRTEL'],
+    [/^(?:RELIANCE\s*JIO\s*INFOCOMM.*)$/i, 'JIO'],
+    [/^(?:ATRIA\s*CONVERGENCE.*)$/i, 'ACT FIBERNET'],
+    [/^(?:SBI\s*CARDS\s*AND\s*PAYMENT.*|POS\s+REF\s+\S+\s+PZCREDIT\S*)$/i, 'CREDIT CARD BILL PAYMENT'],
+    [/^(?:YOUR\s+CASHBACK\s+OF\s+.*IS\s+HERE!?)$/i, 'AMAZON PAY CASHBACK']
+  ];
+
+  // Gazetteer of well-known Indian merchants for body-level NER fallback when bank template omits prepositions
+  const MERCHANT_GAZETTEER = [
+    ['SWIGGY INSTAMART', /swiggy\s*instamart/i],
+    ['SWIGGY', /\b(?:swiggy|bundl\s*technologies)\b/i],
+    ['ZOMATO', /\b(?:zomato|eternal\s*limited)\b/i],
+    ['BIGBASKET', /\b(?:big\s*basket|innovative\s*retail|bb\s*now)\b/i],
+    ['BLINKIT', /\b(?:blinkit|grofers|blink\s*commerce)\b/i],
+    ['ZEPTO', /\b(?:zepto|kirana\s*kart)\b/i],
+    ['AMAZON.IN', /\bpaid\s+on\s+amazon\.in\b/i],
+    ['AMAZON PAY', /\bamazon\s*pay\s*india\b/i],
+    ['NYKAA', /\b(?:nykaa|fsn\s*ecommerce)\b/i],
+    ['MEESHO', /\bmeesho\b/i],
+    ['FLIPKART', /\bflipkart\b/i],
+    ['MYNTRA', /\bmyntra\b/i],
+    ['IKEA', /\bikea\s*india\b/i],
+    ['UNIQLO', /\buniqlo\b/i],
+    ['DECATHLON', /\bdecathlon\b/i],
+    ['MAKEMYTRIP', /\bmakemytrip\b/i],
+    ['REDBUS', /\bredbus\b/i],
+    ['INDIGO AIRLINES', /\b(?:indigo\s*airlines|interglobe\s*aviation)\b/i],
+    ['AIR INDIA', /\bair\s*india\b/i],
+    ['IRCTC', /\birctc\b/i],
+    ['AIRBNB', /\bairbnb\b/i],
+    ['UBER', /\buber\s*india|\buber\s*trip\b/i],
+    ['OLA', /\bola\s*cabs|\bani\s*technologies\b/i],
+    ['RAPIDO', /\b(?:rapido|roppen\s*transportation)\b/i],
+    ['BLUSMART', /\bblu[\s\-]*smart\b/i],
+    ['URBAN COMPANY', /\b(?:urban\s*company|urban\s*clap)\b/i],
+    ['BOOKMYSHOW', /\bbookmyshow\b/i],
+    ['NETFLIX', /\bnetflix\b/i],
+    ['SPOTIFY', /\bspotify\b/i],
+    ['ANTHROPIC CLAUDE', /\banthropic\b/i],
+    ['ZERODHA', /\bzerodha\b/i],
+    ['GYFTR', /\b(?:gyftr|smartbuy\s*voyager)\b/i],
+    ['APOLLO PHARMACY', /\bapollo\s*pharmacy\b/i],
+    ['TATA 1MG', /\b1mg\b/i],
+    ['STARBUCKS', /\bstarbucks\b/i],
+    ['AIRTEL', /\bairtel\b/i],
+    ['ACT FIBERNET', /\bact\s*fibernet\b/i],
+    ['BESCOM', /\bbescom\b/i]
+  ];
+
+  function isGenericAlertPlace(str) {
+    const s = String(str || '').replace(/^[^\w₹]+/, '').trim();
+    if (!s) return true;
+    return GENERIC_ALERT_RE.test(s);
+  }
+
+  function formatFallbackBankPlace(rawPlace, bank, account, drcr, note) {
+    const hay = `${rawPlace || ''} ${note || ''} ${account || ''}`;
+    const b = (bank && bank !== 'Bank Email' ? bank : detectBankFromAccount(account) || 'BANK').toUpperCase();
+    if (drcr === 'CR' && /(?:credit\s+card\s+payment|credited\s+to\s+your\s+card)/i.test(hay)) {
+      return 'CREDIT CARD BILL PAYMENT';
+    }
+    if (/(?:imps|neft|rtgs)/i.test(hay)) return `${b} BANK TRANSFER`;
+    if (/upi/i.test(hay)) return drcr === 'CR' ? `${b} UPI RECEIVED` : `${b} UPI PAYMENT`;
+    if (/account\s+update/i.test(hay)) return drcr === 'CR' ? `${b} ACCOUNT CREDIT` : `${b} ACCOUNT TRANSFER`;
+    if (/card|spent\s+on|payment\s+was\s+made/i.test(hay)) return `${b} CARD SPEND`;
+    return `${b} ${drcr === 'CR' ? 'CREDIT' : 'PAYMENT'}`;
+  }
+
+  function cleanMerchantDisplayName(raw) {
+    if (!raw) return '';
+    let s = String(raw)
+      .replace(/[\r\n\t]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
+
+    // Preserve structured SpendLens compound labels ("SWIGGY — PLAN B", "GYFTR — AMAZON PAY", etc.)
+    if (/^(?:SWIGGY|ZOMATO|GYFTR)\s+—\s+/i.test(s)) {
+      return s.toUpperCase();
+    }
+
+    // Strip leading payment-gateway / aggregator prefixes (RAZ*, PAY*, PHP*, PAYU*, ING*, IBL*, POS*, etc.)
+    s = s.replace(/^(?:RAZORPAY|CASHFREE|CCAVENUE|BILLDESK|PHONEPE|PAYTM|PAYU|GOOGLEPAY|BHARATPE|PINELABS|RAZ|PAY|PHP|POS|ECOM|MPS|BIL|SPS|INB|ING|IBL|CC|UPI)\s*\*\s*/i, '');
+
+    // Split gateway prefix glued onto CamelCase merchant without '*' (e.g. "RAZTrinityChristmas" -> "Trinity Christmas")
+    const gluedGw = s.match(/^(?:RAZ|PAY|PHP|ING)([A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+)$/);
+    if (gluedGw) {
+      s = gluedGw[1].replace(/([a-z])([A-Z])/g, '$1 $2');
+    } else if (/^[A-Z][a-z]+(?:[A-Z][a-z]+){1,5}$/.test(s)) {
+      // Pure CamelCase merchant token -> split words cleanly
+      s = s.replace(/([a-z])([A-Z])/g, '$1 $2');
+    }
+
+    // Strip trailing punctuation & noise markers
+    s = s.replace(/[.,:;#*\/\-]+$/, '').replace(/\s+/g, ' ').trim();
+    const upper = s.toUpperCase();
+
+    // Check brand canonicalization map first
+    for (const [re, target] of BRAND_CANONICAL_MAP) {
+      if (re.test(upper)) {
+        return target === null ? upper : target;
+      }
+    }
+
+    // Strip truncated Indian corporate legal suffixes ("PRIVATE LIMITED", "PVT LTD", "INDIA PRIVA", "PRIVATE L", etc.)
+    let cleaned = upper
+      .replace(/\b(?:INDIA\s+)?(?:PRIVATE\s+LIMITED|PVT\.?\s*LTD\.?|PRIVATE\s+LTD\.?|PRIVATE\s+LIMITE[D]?|PRIVATE\s+L|PVT\.?\s+L|PRIVA(?:TE)?)\s*$/i, '')
+      .replace(/\b(?:TECHNOLOGIES|TECHNOLOGY|VENTURES|ENTERPRISES|SOLUTIONS|SERVICES|RETAIL)\s+(?:INDIA\s+)?(?:PRIVATE|PVT)\s*$/i, '')
+      .replace(/\s+(?:PVT|PRIVATE|LIMITED|LTD)\s*$/i, '')
+      .replace(/[.,:;#*\/\-]+$/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    // Re-check canonical map after suffix stripping (e.g. "REDBUS INDIA PRIVATE L" -> "REDBUS INDIA" -> "REDBUS")
+    for (const [re, target] of BRAND_CANONICAL_MAP) {
+      if (re.test(cleaned)) {
+        return target === null ? cleaned : target;
+      }
+    }
+
+    return cleaned.length >= 2 ? cleaned : upper;
+  }
+
+  function normalizeMerchantKey(place) {
+    return cleanMerchantDisplayName(place);
+  }
+
+  // Multi-layer contextual NER / slot-filling entity extractor for Indian bank & wallet emails
+  function extractMerchantEntityNER({ subject = '', body = '', from = '', bank = '', drcr = 'DR' }) {
+    const cleanBody = String(body || '')
+      .replace(/&#8377;|&#x20b9;/gi, '₹')
+      .replace(/&amp;/gi, '&')
+      .replace(/&gt;/gi, '>')
+      .replace(/&lt;/gi, '<')
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const cleanSubj = String(subject || '').replace(/\s+/g, ' ').trim();
+
+    // Strip bank boilerplate footers before running entity extraction so we never grab "Safe Banking Tip" or URLs
+    const coreText = cleanBody.replace(/\s*(?:To check your available|Available\s+limit|Avl\s+Lmt|Trxn\.?\s+not\s+done|If\s+you\s+(?:have\s+not|did\s+not)|Please\s+call\s+on|Safe\s+Banking\s+Tip|Reach\s+Us\s+at|Warm\s+Regards|Need\s+Help\?|Terms\s+and\s+Conditions)[\s\S]*$/i, '').trim();
+
+    const STOP_ENTITIES = /^(?:YOUR|THE|ACCOUNT|A\/C|CARD|CREDIT\s*CARD|DEBIT\s*CARD|INR|RS|HTTPS?|CLICK\s*HERE|CUSTOMER|CARDHOLDER|UNTITLED\s*DOCUMENT|BANK|ONLINE\s*BANKING|IMOBILE|NET\s*BANKING|\*+|X+\d*)$/i;
+    const finalize = (cand) => {
+      if (!cand) return '';
+      const trimmed = String(cand)
+        .replace(/\s*\(VPA[:\s][^)]*\)/gi, '')
+        .replace(/\s+on\s+\d{1,2}[\s\/.\-][A-Za-z0-9\/.\-,\s]*$/i, '')
+        .replace(/\s+at\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?.*$/i, '')
+        .replace(/[.,:;!]+$/, '')
+        .trim();
+      if (!trimmed || trimmed.length < 2 || /^\d+$/.test(trimmed) || /^[*xX\d\s\-]+$/.test(trimmed)) return '';
+      if (STOP_ENTITIES.test(trimmed) || isGenericAlertPlace(trimmed)) return '';
+      return cleanMerchantDisplayName(trimmed);
+    };
+
+    // Layer 0: Credit Card Bill Payment Credit ("Payment of Rs.2,399.00 was credited to your Card xx0652")
+    if (drcr === 'CR' && /(?:payment\s+of\s+(?:rs\.?|inr|₹)?\s*[\d,.]+\s+(?:was|has\s+been)\s+credited\s+to\s+your\s+.*card|credited\s+towards\s+your\s+credit\s+card)/i.test(coreText)) {
+      return 'CREDIT CARD BILL PAYMENT';
+    }
+
+    // Layer 1: Structured Key-Value & Explicit Named Slots (highest precision)
+    const slotPatterns = [
+      // HDFC UPI VPA with parenthesized name: "towards VPA ***@okaxis (THOMAS MATHEW AYALLORE)"
+      /towards\s+VPA\s+\S+\s*\(([^)]{2,60})\)/i,
+      // HDFC NetBanking payee: "for a Transfer to payee Long story short photography via HDFC Bank"
+      /Transfer\s+to\s+payee\s+(.{2,60}?)\s+via\b/i,
+      // Inbound UPI Sender: "Sender: NIRNAY NIKHIL WANKHEDE (VPA: ...)"
+      /\bSender\s*[:\-]\s*([^(\n]{2,55}?)(?=\s*\(VPA|\s+[bc]\.\s|\s+UPI\s+Ref|\s+on\s+\d|$)/i,
+      // YONO SBI / NEFT / IMPS table: "Beneficiary Name Abarham Mathew Ayallore Beneficiary Account"
+      /\bBeneficiary\s+Name\s*[:\-]?\s*([A-Za-z0-9 .&'()\/\-]{2,55}?)(?=\s+(?:Beneficiary\s+Account|Account\s+No|IFSC|Bank|Amount|Date|Transaction|Reference|Remarks|$))/i,
+      // ICICI / Axis "Info: MERCHANT." or "Merchant Name: MERCHANT"
+      /\b(?:Merchant(?:\s+Name)?|Payee(?:\s+Name)?|Biller(?:\s+Name)?|Store(?:\s+Name)?)\s*[:\-]\s*([A-Za-z0-9*+, .&'()\/\-]{2,55}?)(?=\s+(?:on\s+\d|Amount|Date|Card|Account|Ref|Txn|UTR|\.|$))/i,
+      /\bInfo\s*[:\-]\s*(?:UPI\/(?:(?:DR|CR|P2M|P2A|P2P)\/)?(?:\d{8,16}\/)?)?([A-Za-z0-9*+, .&'()\/\-]{2,55}?)(?:\/|\.\s|\.$|\s+on\s+\d|$)/i,
+      // NPCI UPI slash narration: "UPI/P2M/634512345678/MERCHANT NAME/..."
+      /\bUPI\/(?:(?:DR|CR|P2M|P2A|P2P)\/)?(?:\d{8,16}\/)?([A-Za-z][A-Za-z0-9._*&' \-]{1,48}?)(?:\/|\s+on\b|\.|,|$)/i,
+      // NPCI UPI dash narration: "UPI-MERCHANT NAME-vpa@bank"
+      /\bUPI-([A-Za-z][A-Za-z0-9._*&' \-]{1,48}?)-[A-Za-z0-9@._\-]+/i
+    ];
+    for (const pat of slotPatterns) {
+      const m = coreText.match(pat);
+      const hit = m && finalize(m[1]);
+      if (hit) return hit;
+    }
+
+    // Layer 2: Amazon Pay & Subject-level structured patterns
+    const subjPatterns = [
+      /(?:payment(?:\s+of\s+[^t]+)?\s+to|paid\s+to)\s+([A-Za-z0-9*+,._&' \-]{2,48}?)(?:\s+was\s+successful|\s+is\s+approved|\s+succeeded|$)/i,
+      /was\s+paid\s+on\s+(Amazon\.in|[A-Za-z0-9._&' \-]{2,40})/i
+    ];
+    for (const pat of subjPatterns) {
+      const m = cleanSubj.match(pat);
+      const hit = m && finalize(m[1]);
+      if (hit) return hit;
+    }
+    if (/amazonpay/i.test(from) && /amazon\s+pay\s+balance/i.test(coreText) && /amazon\.in/i.test(cleanSubj + ' ' + coreText)) {
+      return 'AMAZON.IN';
+    }
+    if (/amazonpay/i.test(from) && /cashback\s+of/i.test(cleanSubj)) {
+      return 'AMAZON PAY CASHBACK';
+    }
+
+    // Layer 3: Prepositional Syntactic Span Extraction around Card/Account transaction clauses
+    // Covers HDFC ("towards X on 15 Dec"), HSBC ("at X on 13/12/26."), SBI ("at X on 14/12/26.."), Axis ("at X on ..."), AU ("at X on 09-10-2026")
+    const prepPatterns = [
+      /(?:ending(?:\s+in|\s+with)?\s*(?:xx+|\*+)?\d{3,5}|(?:xx+|\*{2,})\d{3,5}|transaction\s+of\s+(?:INR|Rs\.?|₹)\s*[\d,.]+|spent\s+on\s+your\s+[^.]{3,45}?)\s+(?:towards|at|for|to)\s+([A-Za-z0-9*+,#@._&'()\/\- ]{2,60}?)(?=\s+on\s+(?:\d{1,2}|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b|\s+via\b|\s+ref\b|\.\.|\.\s|\.$|$)/i,
+      /\b(?:towards|used\s+at|spent\s+at|paid\s+to|transferred\s+to|to\s+beneficiary)\s+([A-Za-z0-9*+,#@._&'()\/\- ]{2,55}?)(?=\s+on\s+(?:\d{1,2}|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b|\s+via\b|\s+ref\b|\.\.|\.\s|\.$|$)/i,
+      /\bat\s+([A-Za-z0-9*+,#@._&'()\/\- ]{2,55}?)\s+on\s+(?:\d{1,2}[\s\/\-.]|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2})/i,
+      /towards\s+VPA\s+([A-Za-z0-9._\-]+@[A-Za-z0-9]+)/i
+    ];
+    for (const pat of prepPatterns) {
+      const m = coreText.match(pat);
+      const hit = m && finalize(m[1]);
+      if (hit) return hit;
+    }
+
+    // Layer 4: Gazetteer / Brand Dictionary Scan over core transaction sentence
+    for (const [canonical, re] of MERCHANT_GAZETTEER) {
+      if (re.test(coreText)) return canonical;
+    }
+
+    // Layer 5: Clean channel-specific fallback (NEVER output raw "Transaction Alert" / "A payment was made..." subject lines!)
+    if (!isGenericAlertPlace(cleanSubj) && !PROMO_OR_SPAM_PLACE_RE.test(cleanSubj)) {
+      const subjCand = finalize(cleanSubj.slice(0, 44));
+      if (subjCand) return subjCand;
+    }
+    return formatFallbackBankPlace(cleanSubj, bank, coreText, drcr, cleanBody.slice(0, 140));
   }
 
   // =========================================================================
@@ -347,15 +625,15 @@ const SpendEngine = (() => {
     const fromLower = from.toLowerCase();
 
     // 1. Reject marketing / promotional sender domains immediately
-    if (/(mailers\.|offers\.|marketing\.|newsletter|promo@|promotions@)/i.test(fromLower)) {
+    if (/(mailers\.|offers\.|marketing\.|newsletter|promo@|promotions@|custcomm\.|connect\.|information@)/i.test(fromLower)) {
       return null;
     }
 
     // 2. Reject failed payments, low-balance reminders, OTP, statements, loans, limits, offers, policy notices
-    if (/(otp|one time password|verification code|statement|e-statement|newsletter|pre-approved|loan|smartemi|credit limit|limit increase|minimum amount due|total amount due|bill is generated|bill due|payment due|payment reminder|reward points|cashback offer|wishlist savings|offers for|kyc|auto-pay mandate|e-mandate|standing instruction|login alert|password|important information|important update|important notice|revision in|changes to|terms and conditions|most important terms|mitc|schedule of charges|lounge access|milestone benefit|welcome benefit|feature update)/i.test(subjLower)) {
+    if (/(otp|one time password|verification code|statement|e-statement|newsletter|pre-approved|loan|smartemi|credit limit|limit increase|minimum amount due|total amount due|bill is generated|bill due|payment due|payment reminder|reward points|cashback offer|wishlist savings|offers for|kyc|auto-pay mandate|e-mandate|standing instruction|login alert|password|important information|important update|important notice|revision in|changes to|terms and conditions|most important terms|mitc|schedule of charges|lounge access|milestone benefit|welcome benefit|feature update|exclusive invite|travel with crew|life cover|lowered rate|is ready to be credited|one tap\s*=)/i.test(subjLower)) {
       return null;
     }
-    if (/(has failed|payment failed|transaction failed|declined|pre-approved loan|personal loan up to|loan on credit card|credit limit enhancement|minimum amount due|total amount due|statement for the period|download your statement|is below inr|eligible for conversion|eligible loan amount)/i.test(lower)) {
+    if (/(has failed|payment failed|transaction failed|declined|pre-approved loan|personal loan up to|loan on credit card|credit limit enhancement|minimum amount due|total amount due|statement for the period|download your statement|is below inr|eligible for conversion|eligible loan amount|is ready to be credited to your)/i.test(lower)) {
       return null;
     }
 
@@ -684,49 +962,17 @@ const SpendEngine = (() => {
     else if (/amazonpay/i.test(fromLower) || /amazon pay/i.test(lower)) { bank = 'Amazon Pay'; walletId = 'amazon_pay'; }
     else if (/swiggy/i.test(fromLower) && /swiggy money/i.test(lower)) { bank = 'Swiggy Money'; walletId = 'swiggy_money'; }
 
-    // 7. Extract account/card last 4 digits
+    // 7. Extract account/card last 4 digits (NOTE: use /\bdebit\s+card\b/ so "debited" never mislabels a credit card as debit!)
     const acctMatch = fullText.match(/(?:a\/c|account|card|ending(?:\s+in|\s+with)?|xx+|x{2,}|\*\*)\s*(?:no\.?\s*)?(?:xx+|x+|\*)?(\d{4})/i);
     const last4 = acctMatch ? acctMatch[1] : '';
-    const isCard = /credit card|debit card|card ending|card xx/i.test(lower);
+    const isDebitCard = /\bdebit\s+card\b/i.test(lower);
+    const isCreditCard = !isDebitCard && /\b(?:credit\s+card|card\s+ending|card\s+no\.?\s*(?:xx|\*)|card\s+xx)\b/i.test(lower);
     const account = walletId
       ? bank
-      : `${bank}${isCard ? (/debit/i.test(lower) ? ' debit' : ' credit') : ''}${last4 ? ' ' + last4 : ''}`.trim();
+      : `${bank}${isDebitCard ? ' debit' : isCreditCard ? ' credit' : ''}${last4 ? ' ' + last4 : ''}`.trim();
 
-    // 8. Extract merchant / person / VPA (tuned for HDFC UPI, HDFC CC/Debit, HSBC, SBI, Amazon Pay, etc.)
-    let place = '';
-    const cleanMerchant = (s) => s.trim().replace(/[.,:;]+$/, '').replace(/\s+/g, ' ').toUpperCase();
-
-    // 8a. HDFC UPI Debit: "towards VPA *********98-2@okaxis (THOMAS MATHEW AYALLORE) on 13-12-26"
-    const hdfcUpiDebit = body.match(/towards\s+VPA\s+\S+\s*\(([^)]+)\)/i);
-    // 8b. HDFC UPI Credit: "Sender: NIRNAY NIKHIL WANKHEDE (VPA: ...)"
-    const hdfcUpiCredit = body.match(/Sender:\s*([^(\n]+?)(?:\s*\(VPA|\s+c\.|\n|$)/i);
-    // 8c. NPCI / DCB / ICICI / SBI / Axis / BoB UPI narration: "UPI/DR/634512345678/MERCHANT NAME/..." or "UPI/634512345678/MERCHANT NAME/..." or "UPI-MERCHANT NAME-..."
-    const npciUpiSlash = body.match(/UPI\/(?:(?:DR|CR|P2M|P2A|P2P)\/)?(?:\d{9,15}\/)?([A-Za-z0-9@._&' -]{2,42}?)(?:\/|\s+on\b|\.|,|\n|$)/i);
-    const npciUpiDash = body.match(/UPI-([A-Za-z0-9._&' -]{2,42}?)-[A-Za-z0-9@._-]+/i);
-    // 8d. Amazon Pay subject: "Your payment of ₹ 335.0 to Blinkit. was successful" or "Rs 354.00 was paid on Amazon.in"
-    const amzTo = subject.match(/(?:payment(?:\s+of\s+[^t]+)?\s+to|paid\s+on)\s+([A-Za-z0-9._&' -]{2,40}?)(?:\s+was\s+successful|\s+is\s+approved|$)/i);
-    // 8e. Standard Bank "towards <MERCHANT> on 15 Dec" or "at <MERCHANT> on 14/12/26" or "to <MERCHANT> on"
-    const bankMerch = body.match(/(?:towards|at|to\s+beneficiary|transferred\s+to)\s+([A-Za-z0-9@._*&'\/ -]{2,45}?)(?:\s+on\s+\d{1,2}[\s\/\-]|\s+via|\s+ref|\.\.|\.\s|\n|$)/i);
-
-    if (hdfcUpiDebit && hdfcUpiDebit[1]) {
-      place = cleanMerchant(hdfcUpiDebit[1]);
-    } else if (hdfcUpiCredit && hdfcUpiCredit[1]) {
-      place = cleanMerchant(hdfcUpiCredit[1]);
-    } else if (npciUpiSlash && npciUpiSlash[1] && !/^\d+$/.test(npciUpiSlash[1].trim())) {
-      place = cleanMerchant(npciUpiSlash[1]);
-    } else if (npciUpiDash && npciUpiDash[1] && !/^\d+$/.test(npciUpiDash[1].trim())) {
-      place = cleanMerchant(npciUpiDash[1]);
-    } else if (amzTo && amzTo[1]) {
-      place = cleanMerchant(amzTo[1]);
-    } else if (bankMerch && bankMerch[1]) {
-      const cand = cleanMerchant(bankMerch[1]);
-      if (cand.length >= 2 && !/^(YOUR|THE|ACCOUNT|CARD|INR|RS|HTTPS|HTTP)$/i.test(cand)) {
-        place = cand;
-      }
-    }
-    if (!place) {
-      place = cleanMerchant(subject.slice(0, 42)) || `${bank.toUpperCase()} TXN`;
-    }
+    // 8. Multi-layer NER / Contextual Entity Extraction (never outputs "Transaction Alert" / "A payment was made..."!)
+    let place = extractMerchantEntityNER({ subject, body, from: fromLower, bank, drcr });
     if (/fastag/i.test(lower) && !/fastag/i.test(place)) {
       place = /amazon/i.test(fromLower) || /amazon/i.test(place) ? 'AMAZON PAY FASTAG' : `${place} FASTAG`;
     }
@@ -792,13 +1038,61 @@ const SpendEngine = (() => {
       .split(/\s+/)
       .filter(t => t.length >= 3);
 
-    // Clone & precompute integer day number ONCE (eliminates millions of Date allocations)
-    const list = transactions.map(t => ({
-      ...t,
-      _dayNum: t.date ? Math.floor(Date.parse(t.date + 'T00:00:00Z') / 86400000) : 0,
-      flags: [],
-      duplicateOf: null
-    }));
+    // Discover known credit card last-4 suffixes across the dataset so legacy Gmail "HDFC debit 6621" rows heal automatically
+    const knownCreditLast4s = new Set();
+    let maxAxioDate = '';
+    for (const rawTx of transactions) {
+      if (rawTx.source === 'axio' && rawTx.date && rawTx.date > maxAxioDate) {
+        maxAxioDate = rawTx.date;
+      }
+      const a = rawTx.account || '';
+      if (/\bcredit\b/i.test(a) && !/\bdebit\b/i.test(a)) {
+        const m4 = a.match(/(\d{4,5})\s*$/);
+        if (m4) knownCreditLast4s.add(m4[1]);
+      }
+    }
+
+    // Clone, normalize bank/account/merchant display names, & precompute integer day number ONCE
+    const list = transactions.map(t => {
+      let account = t.account || '';
+      let bank = (!t.walletId && account) ? detectBankFromAccount(account) : (t.bank || detectBankFromAccount(account));
+
+      // Heal legacy Gmail bug where "debited from your Credit Card ending 6621" was labeled "HDFC debit 6621"
+      if (t.source === 'gmail' && /\bdebit\s+(\d{4,5})\s*$/i.test(account)) {
+        const m4 = account.match(/(\d{4,5})\s*$/);
+        if (m4 && (knownCreditLast4s.has(m4[1]) || /credit\s+card/i.test(`${t.place || ''} ${t.note || ''}`))) {
+          account = account.replace(/\bdebit\s+(\d{4,5})\s*$/i, 'credit $1');
+        }
+      }
+
+      const rawPlace = t.place || '';
+      const rawMerchantKey = (t.merchantKey || rawPlace).toUpperCase().trim();
+      const wasGenericAlert = !t.manualOverride && !t.isSwiggyReceipt && !t.isOrderReceipt && !t.isGyftrVoucher && isGenericAlertPlace(rawPlace);
+      const isPromoSpam = !t.manualOverride && PROMO_OR_SPAM_PLACE_RE.test(`${rawPlace} ${t.note || ''}`);
+
+      let place = rawPlace;
+      if (!t.manualOverride && !t.isSwiggyReceipt && !t.isOrderReceipt && !t.isGyftrVoucher && !isPromoSpam) {
+        place = wasGenericAlert
+          ? formatFallbackBankPlace(rawPlace, bank, account, t.drcr, t.note)
+          : cleanMerchantDisplayName(rawPlace);
+      }
+      const merchantKey = cleanMerchantDisplayName(place) || rawMerchantKey;
+
+      return {
+        ...t,
+        account,
+        bank,
+        place,
+        merchantKey,
+        _rawPlace: rawPlace,
+        _rawMerchantKey: rawMerchantKey,
+        _wasGenericAlert: wasGenericAlert,
+        _isPromoSpam: isPromoSpam,
+        _dayNum: t.date ? Math.floor(Date.parse(t.date + 'T00:00:00Z') / 86400000) : 0,
+        flags: [],
+        duplicateOf: null
+      };
+    });
 
     // Pass 1: Individual transaction classification
     for (const tx of list) {
@@ -808,19 +1102,29 @@ const SpendEngine = (() => {
       const acctUpper = (tx.account || '').toUpperCase();
       const axioCatUpper = (tx.axioCategory || '').toUpperCase();
 
+      // 1a0. Auto-exclude legacy imported promotional / pre-approved loan / policy notice emails
+      if (tx._isPromoSpam) {
+        tx.kind = 'verification';
+        tx.walletId = null;
+        tx.category = 'BANK NOTICE';
+        tx.kindReason = 'Promotional / bank notice email (excluded)';
+        continue;
+      }
+
       // 1a. Tiny card/mandate verification probes (₹0 - ₹2)
-      if (tx.amount <= 2 && /(GOOGLE\s*PLAY|ZOMATO|SWIGGY|RAZORPAY|CRED|AMAZON|NETFLIX|SPOTIFY)/i.test(placeUpper)) {
+      if (tx.amount <= 2 && (tx._wasGenericAlert || /(GOOGLE\s*PLAY|ZOMATO|SWIGGY|RAZORPAY|CRED|AMAZON|NETFLIX|SPOTIFY|CARD\s*SPEND)/i.test(placeUpper))) {
         tx.kind = 'verification';
         tx.category = 'VERIFICATION';
         tx.kindReason = '₹0–₹2 card/mandate check';
         continue;
       }
 
-      // 1b. Refunds & UPI reversals
-      if (tx.drcr === 'CR' && (axioCatUpper === 'REFUND' || /REFUND|REVERSAL|^REV-UPI/i.test(placeUpper))) {
+      // 1b. Refunds, Cashback & UPI reversals
+      if (tx.drcr === 'CR' && (axioCatUpper === 'REFUND' || /REFUND|REVERSAL|^REV-UPI|AMAZON PAY CASHBACK|^CASHBACK$/i.test(placeUpper))) {
         tx.kind = 'refund';
+        tx.walletId = null;
         tx.category = 'REFUND';
-        tx.kindReason = 'Merchant refund / reversal';
+        tx.kindReason = 'Merchant refund / cashback';
         continue;
       }
 
@@ -858,7 +1162,7 @@ const SpendEngine = (() => {
 
       // 1e. Salary / Income / Family Splitwise Reimbursements (CR)
       if (tx.drcr === 'CR') {
-        const memCr = merchantMemory[tx.merchantKey];
+        const memCr = merchantMemory[tx.merchantKey] || merchantMemory[tx._rawMerchantKey];
         if (memCr) {
           tx.kind = memCr.kind || 'reimbursement';
           tx.category = memCr.category || 'FAMILY & SPLITWISE';
@@ -866,7 +1170,7 @@ const SpendEngine = (() => {
           continue;
         }
         // Check if inbound CR is from a Family / Splitwise member (reimbursement!)
-        const famRule = familyRules.find(r => r._re.test(placeUpper));
+        const famRule = familyRules.find(r => r._re.test(placeUpper) || r._re.test(tx._rawMerchantKey || ''));
         if (famRule) {
           tx.kind = 'reimbursement';
           tx.category = 'FAMILY & SPLITWISE';
@@ -890,8 +1194,8 @@ const SpendEngine = (() => {
         continue;
       }
 
-      // 1f. Merchant Memory (user-taught overrides)
-      const mem = merchantMemory[tx.merchantKey];
+      // 1f. Merchant Memory (user-taught overrides — checks both cleaned and legacy raw key)
+      const mem = merchantMemory[tx.merchantKey] || merchantMemory[tx._rawMerchantKey];
       if (mem) {
         tx.kind = mem.kind || (tx.walletId ? 'wallet_spend' : 'expense');
         tx.category = mem.category || tx.category;
@@ -942,11 +1246,11 @@ const SpendEngine = (() => {
         continue;
       }
 
-      // 1h. Transfers / Net Banking / Owner Self-transfers
-      if (axioCatUpper === 'TRANSFER' || /NET BANKING/i.test(placeUpper)) {
+      // 1h. Transfers / Net Banking / IMPS / NEFT / Owner Self-transfers
+      if (axioCatUpper === 'TRANSFER' || /NET BANKING|\bBANK TRANSFER\b|\bACCOUNT TRANSFER\b|IMPS TRANSACTION|NEFT TRANSACTION|RTGS TRANSACTION/i.test(`${placeUpper} ${tx._rawPlace || ''}`)) {
         tx.kind = 'transfer';
         tx.category = 'TRANSFER';
-        tx.kindReason = 'Bank / UPI transfer';
+        tx.kindReason = 'Bank / IMPS / NEFT transfer';
         continue;
       }
       if (ownerTokens.length > 0 && ownerTokens.some(tok => placeUpper.includes(tok))) {
@@ -1044,12 +1348,18 @@ const SpendEngine = (() => {
     }
 
     // Pass 3: O(N) Amount-bucketed Duplicate Detection, Swiggy Priority Override & GyFTR Voucher Matching
-    const sourceOrder = (t) => (t.source === 'axio' ? 0 : (t.isSwiggyReceipt || t.isGyftrVoucher) ? 2 : 1);
+    const extractAcctDigits = (a) => (String(a || '').match(/(\d{3,5})\s*$/) || [])[1] || '';
+    const sameAcctTail = (a1, a2) => {
+      const d1 = extractAcctDigits(a1);
+      const d2 = extractAcctDigits(a2);
+      return !!(d1 && d2 && (d1 === d2 || d1.endsWith(d2) || d2.endsWith(d1)));
+    };
+    const sourceOrder = (t) => (t.source === 'axio' ? 0 : (t.isSwiggyReceipt || t.isOrderReceipt || t.isGyftrVoucher) ? 2 : 1);
     const ordered = [...list].sort((a, b) => sourceOrder(a) - sourceOrder(b));
     const seenByRupee = new Map(); // bucket by rounded integer rupee for O(1) lookup (supports ±₹1.50 Swiggy rounding)
     for (const tx of ordered) {
       const rKey = Math.round(tx.amount);
-      const buckets = tx.isSwiggyReceipt ? [rKey - 1, rKey, rKey + 1] : [rKey];
+      const buckets = (tx.isSwiggyReceipt || tx.isOrderReceipt || tx._wasGenericAlert) ? [rKey - 1, rKey, rKey + 1] : [rKey];
       let dupMatch = null;
 
       outer:
@@ -1063,7 +1373,7 @@ const SpendEngine = (() => {
 
           // 3a. GyFTR Voucher Enrichment: match voucher email against GYFTR / SMARTBUY CC debit (routes to Amazon Pay vs Swiggy Money!)
           if (tx.isGyftrVoucher && dDiff <= 1 && Math.abs(prev.amount - tx.amount) <= 1.01 &&
-              /GYFTR|SMARTBUY|WOOHOO/i.test(prev.place) && !prev._gyftrMatched) {
+              (/GYFTR|SMARTBUY|WOOHOO/i.test(prev.place) || (dDiff === 0 && prev._wasGenericAlert)) && !prev._gyftrMatched) {
             dupMatch = prev;
             tx.duplicateOf = prev.id;
             prev._gyftrMatched = true;
@@ -1087,12 +1397,13 @@ const SpendEngine = (() => {
 
           // 3b. Swiggy Priority Override: Swiggy data overrides category, merchant, items AND Swiggy Money wallet attribution!
           if (tx.isSwiggyReceipt && dDiff <= 1 && Math.abs(prev.amount - tx.amount) <= 1.5 &&
-              (/SWIGGY|INSTAMART/i.test(prev.place) || prev.walletId === 'swiggy_money')) {
+              (/SWIGGY|INSTAMART|BUNDL/i.test(prev.place) || prev.walletId === 'swiggy_money' || (dDiff === 0 && prev._wasGenericAlert))) {
             dupMatch = prev;
             tx.duplicateOf = prev.id;
             if (!prev.sources.includes('gmail')) prev.sources.push('gmail');
             if (!prev.manualOverride) {
               prev.category = tx.swiggyType === 'instamart' ? 'GROCERIES' : 'ONLINE FOOD';
+              prev.needsReview = false;
               if (tx.swiggyPaidViaWallet) {
                 prev.kind = 'wallet_spend';
                 prev.walletId = 'swiggy_money';
@@ -1107,6 +1418,7 @@ const SpendEngine = (() => {
               prev.place = `SWIGGY — ${tx.swiggyRestaurant.toUpperCase()}`;
               prev.merchantKey = prev.place;
             }
+            if (tx.swiggyItems) prev.swiggyItems = tx.swiggyItems;
             const detailLine = tx.swiggyItems ? `Items: ${tx.swiggyItems}` : (tx.swiggyRestaurant ? `Restaurant: ${tx.swiggyRestaurant}` : 'Verified via Swiggy receipt');
             prev.kindReason = detailLine;
             prev.note = detailLine;
@@ -1117,16 +1429,21 @@ const SpendEngine = (() => {
 
           // 3c. Grocery & Food Order Receipt Enrichment (BigBasket, Blinkit, Zepto, Zomato)
           if (tx.isOrderReceipt && dDiff <= 1 && Math.abs(prev.amount - tx.amount) <= 2 &&
-              new RegExp(tx.orderApp === 'BIGBASKET' ? 'BIGBASKET|BB NOW|INNOVATIVE RETAIL' : tx.orderApp, 'i').test(prev.place || '')) {
+              (new RegExp(tx.orderApp === 'BIGBASKET' ? 'BIGBASKET|BB NOW|INNOVATIVE RETAIL' : tx.orderApp, 'i').test(prev.place || '') ||
+               (dDiff === 0 && prev._wasGenericAlert))) {
             dupMatch = prev;
             tx.duplicateOf = prev.id;
             if (!prev.sources.includes('gmail')) prev.sources.push('gmail');
             if (!prev.manualOverride && tx.orderCategory) {
               prev.category = tx.orderCategory;
+              prev.needsReview = false;
             }
             if (tx.orderApp === 'ZOMATO' && tx.orderRestaurant) {
               prev.place = `ZOMATO — ${tx.orderRestaurant.toUpperCase()}`;
               prev.merchantKey = prev.place;
+            } else if (prev._wasGenericAlert) {
+              prev.place = tx.place;
+              prev.merchantKey = tx.merchantKey;
             }
             if (tx.swiggyItems) {
               prev.swiggyItems = tx.swiggyItems;
@@ -1138,17 +1455,19 @@ const SpendEngine = (() => {
             break outer;
           }
 
-          if (Math.abs(prev.amount - tx.amount) > 0.01) continue;
+          const hasGenericSide = tx._wasGenericAlert || prev._wasGenericAlert;
+          const amtTol = hasGenericSide ? 0.51 : 0.01;
+          if (Math.abs(prev.amount - tx.amount) > amtTol) continue;
 
-          // 3b. Cross-source duplicate (Axio + Gmail)
-          const sameBankOrMerch = prev.bank === tx.bank || prev.merchantKey === tx.merchantKey;
+          // 3d. Cross-source duplicate (Axio + Gmail — also merges generic bank alert emails matching same card/account tail!)
+          const sameBankOrMerch = prev.bank === tx.bank || prev.merchantKey === tx.merchantKey || sameAcctTail(prev.account, tx.account);
           const exactSameDayAmt = dDiff === 0 && (prev.walletId === 'amazon_pay' || tx.walletId === 'amazon_pay' || sameBankOrMerch);
           if (prev.source !== tx.source && ((dDiff <= 1 && sameBankOrMerch) || exactSameDayAmt)) {
             dupMatch = prev;
             tx.duplicateOf = prev.id;
             tx.flags.push('Merged duplicate (Axio + Gmail)');
             if (!prev.sources.includes(tx.source)) prev.sources.push(tx.source);
-            if (tx.source === 'gmail' && tx.place && prev.place.includes('@') && !tx.place.includes('@')) {
+            if (tx.source === 'gmail' && tx.place && !tx._wasGenericAlert && prev.place.includes('@') && !tx.place.includes('@')) {
               prev.note = prev.note ? `${prev.note} • ${tx.place}` : tx.place;
             }
             break outer;
@@ -1193,11 +1512,17 @@ const SpendEngine = (() => {
           continue;
         }
       }
-      // C) Legacy card-paid Swiggy Food receipts (swiggyPaidViaWallet === false) must not drain Swiggy Money
-      if (tx.isSwiggyReceipt && tx.swiggyType === 'food' && tx.swiggyPaidViaWallet === false && tx.walletId === 'swiggy_money' && !tx.manualOverride) {
-        tx.walletId = null;
-        tx.kind = 'expense';
-        tx.bank = 'Swiggy';
+      // C) Legacy card/AmazonPay-paid Swiggy receipts (swiggyPaidViaWallet === false) must not drain Swiggy Money
+      if (tx.isSwiggyReceipt && tx.swiggyPaidViaWallet === false && tx.walletId === 'swiggy_money' && !tx.manualOverride) {
+        if (/amazon\s*pay/i.test(tx.account || '')) {
+          tx.walletId = 'amazon_pay';
+          tx.kind = 'wallet_spend';
+          tx.bank = 'Amazon Pay';
+        } else if (tx.swiggyType === 'food' || tx.tags === '#SwiggyExport') {
+          tx.walletId = null;
+          tx.kind = 'expense';
+          tx.bank = 'Swiggy';
+        }
       }
       // C2) Unmatched BigBasket order receipt email (no bank/card debit matched it) -> paid via BigBasket Wallet!
       if (tx.isOrderReceipt && tx.orderApp === 'BIGBASKET' && !tx.walletId && !tx.manualOverride) {
@@ -1264,6 +1589,32 @@ const SpendEngine = (() => {
       }
     }
 
+    // E) Chronological Swiggy Money Overdraft & Post-Axio Instamart Receipt Guard
+    //    noreply@instamart.in delivery emails never state payment method! Inside the Axio SMS range (date < maxAxioDate),
+    //    any Instamart receipt with no card/bank/UPI debit in Axio AND sufficient running wallet balance came from Swiggy Money.
+    //    On/after maxAxioDate (or whenever tx.amount > runningSwiggyBal), unconfirmed Instamart receipts must NEVER drain Swiggy Money!
+    const swiggyChrono = list
+      .filter(t => !t.duplicateOf && t.walletId === 'swiggy_money' && (t.kind === 'wallet_topup' || t.kind === 'wallet_spend') && (t.date || '') >= '2026-12-01')
+      .sort((a, b) => (a.timestamp || a.date || '').localeCompare(b.timestamp || b.date || '') || (a.kind === 'wallet_topup' ? -1 : 1));
+    let runningSwiggyBal = 0;
+    for (const tx of swiggyChrono) {
+      if (tx.kind === 'wallet_topup') {
+        runningSwiggyBal += tx.amount;
+      } else if (tx.kind === 'wallet_spend') {
+        const isUnconfirmedInstamartEmail =
+          tx.isSwiggyReceipt && tx.swiggyType === 'instamart' && !tx.swiggyPaidViaWallet && tx.source === 'gmail' && !tx.manualOverride;
+        const beyondAxioCoverage = !maxAxioDate || tx.date >= maxAxioDate;
+        if (isUnconfirmedInstamartEmail && (beyondAxioCoverage || tx.amount > runningSwiggyBal + 0.5)) {
+          tx.walletId = null;
+          tx.kind = 'expense';
+          tx.account = 'Swiggy Instamart';
+          tx.bank = 'Swiggy';
+        } else {
+          runningSwiggyBal = Math.max(0, runningSwiggyBal - tx.amount);
+        }
+      }
+    }
+
     // Pass 4: Determine whether each tx counts toward real spend
     for (const tx of list) {
       if (tx.duplicateOf) {
@@ -1295,8 +1646,9 @@ const SpendEngine = (() => {
   // =========================================================================
   // Analytics, Wallet Ledger & Actionable Recommendations
   // =========================================================================
-  function computeAnalytics(transactions, wallets = DEFAULT_WALLETS) {
+  function computeAnalytics(transactions, wallets = DEFAULT_WALLETS, allTransactions = null) {
     const active = transactions.filter(t => !t.duplicateOf);
+    const allActive = allTransactions ? allTransactions.filter(t => !t.duplicateOf) : active;
     const spends = active.filter(t => t.countsAsSpend);
     const totalSpend = spends.reduce((s, t) => s + t.amount, 0);
     const reimbursements = active.filter(t => t.kind === 'reimbursement');
@@ -1425,7 +1777,7 @@ const SpendEngine = (() => {
       return { bank, total, topCats };
     }).sort((a, b) => b.total - a.total);
 
-    // Wallet Ledger
+    // Wallet Ledger (Loaded & Spent reflect selected period; liveBalance is ALWAYS current point-in-time balance, immune to period filter!)
     const walletLedger = wallets.map(w => {
       const topups = active.filter(t => t.kind === 'wallet_topup' && t.walletId === w.id);
       const spendsFromWallet = active.filter(t => t.kind === 'wallet_spend' && t.walletId === w.id);
@@ -1435,11 +1787,38 @@ const SpendEngine = (() => {
       for (const sTx of spendsFromWallet) {
         catBreakdown[sTx.category] = (catBreakdown[sTx.category] || 0) + sTx.amount;
       }
+
+      // Compute period-invariant current live balance across allActive
+      const allWalletTx = allActive.filter(t => t.walletId === w.id && (t.kind === 'wallet_topup' || t.kind === 'wallet_spend'));
+      let liveBalance;
+      let isAnchored = false;
+      if (w.anchorBalance !== undefined && w.anchorBalance !== null && Number.isFinite(Number(w.anchorBalance))) {
+        isAnchored = true;
+        const anchorSet = new Set(Array.isArray(w.anchorTxIds) ? w.anchorTxIds : []);
+        const anchorDate = w.anchorDate || '';
+        let deltaAfterAnchor = 0;
+        for (const t of allWalletTx) {
+          if (anchorSet.has(t.id)) continue;
+          if (anchorDate && (t.date || '') < anchorDate) continue;
+          deltaAfterAnchor += (t.kind === 'wallet_topup' ? t.amount : -t.amount);
+        }
+        liveBalance = Number(w.anchorBalance) + deltaAfterAnchor;
+      } else {
+        // Modern reconciled wallet window (from 2026-12-01 onward, carrying seamlessly into 2027+)
+        const modernTx = allWalletTx.filter(t => (t.date || '') >= '2026-12-01');
+        const basis = modernTx.length > 0 ? modernTx : allWalletTx;
+        const liveLoaded = basis.filter(t => t.kind === 'wallet_topup').reduce((s, t) => s + t.amount, 0);
+        const liveSpent = basis.filter(t => t.kind === 'wallet_spend').reduce((s, t) => s + t.amount, 0);
+        liveBalance = liveLoaded - liveSpent;
+      }
+
       return {
         ...w,
         loaded,
         spent,
         remaining: loaded - spent,
+        liveBalance,
+        isAnchored,
         topupCount: topups.length,
         spendCount: spendsFromWallet.length,
         catBreakdown
@@ -1600,14 +1979,15 @@ const SpendEngine = (() => {
       }
     }
 
-    // 7. Wallet / Gift card balance check
+    // 7. Wallet / Gift card balance check (uses period-invariant liveBalance)
     for (const w of ctx.walletLedger) {
-      if (w.loaded > 0 && w.remaining > 500) {
+      const bal = Number.isFinite(w.liveBalance) ? w.liveBalance : w.remaining;
+      if (bal > 500 && (w.loaded > 0 || w.isAnchored)) {
         recs.push({
           type: 'insight',
           action: 'wallets',
-          title: `${w.name} has ~${fmtINR(w.remaining)} unspent balance`,
-          detail: `Loaded ${fmtINR(w.loaded)} via vouchers and spent ${fmtINR(w.spent)} so far. Use this balance before buying new vouchers.`
+          title: `${w.name} has ~${fmtINR(bal)} available balance`,
+          detail: `Loaded ${fmtINR(w.loaded)} and spent ${fmtINR(w.spent)} in this period. Use remaining balance before buying new vouchers.`
         });
       }
     }
@@ -1672,13 +2052,17 @@ const SpendEngine = (() => {
       ? `Items: ${itemsSummary}`
       : (isInstamart ? 'Swiggy Instamart order' : (restaurant ? `Restaurant: ${restaurant}` : 'Swiggy order'));
 
+    const paidSwiggyMoney = /swiggy\s*money/i.test(payMethod);
+    const paidAmazonPay = !paidSwiggyMoney && /amazon\s*pay/i.test(payMethod);
+    const resolvedWalletId = paidSwiggyMoney ? 'swiggy_money' : (paidAmazonPay ? 'amazon_pay' : null);
+
     return {
       id: makeId('sww', [o.order_id || '', isoDate, time24, amount]),
       source: 'gmail',
       sources: ['swiggy'],
       isSwiggyReceipt: true,
       swiggyType: isInstamart ? 'instamart' : 'food',
-      swiggyPaidViaWallet: /swiggy\s*money/i.test(payMethod),
+      swiggyPaidViaWallet: paidSwiggyMoney,
       swiggyRestaurant: restaurant,
       swiggyItems: itemsSummary,
       date: isoDate,
@@ -1689,14 +2073,14 @@ const SpendEngine = (() => {
       merchantKey: place,
       amount,
       drcr: 'DR',
-      account: /swiggy money/i.test(payMethod) ? 'Swiggy Money' : (isInstamart ? 'Swiggy Instamart' : `Swiggy (${payMethod})`),
-      bank: 'Swiggy Money',
-      walletId: 'swiggy_money',
+      account: paidSwiggyMoney ? 'Swiggy Money' : (paidAmazonPay ? 'Amazon Pay' : (isInstamart ? 'Swiggy Instamart' : `Swiggy (${payMethod})`)),
+      bank: paidSwiggyMoney ? 'Swiggy Money' : (paidAmazonPay ? 'Amazon Pay' : 'Swiggy'),
+      walletId: resolvedWalletId,
       axioExpense: '',
       axioIncome: '',
       axioCategory: '',
       category: isInstamart ? 'GROCERIES' : 'ONLINE FOOD',
-      kind: 'wallet_spend',
+      kind: resolvedWalletId ? 'wallet_spend' : 'expense',
       kindReason: noteText,
       tags: '#SwiggyExport',
       note: noteText,
@@ -1783,6 +2167,8 @@ const SpendEngine = (() => {
     DEFAULT_RULES,
     normalizeCategory,
     normalizeMerchantKey,
+    cleanMerchantDisplayName,
+    isGenericAlertPlace,
     parseAxioCSV,
     parseBankEmail,
     parseSwiggyWebOrder,
