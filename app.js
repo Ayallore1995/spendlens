@@ -915,7 +915,10 @@ function renderOverview(scoped, a) {
     widgetsEl.innerHTML = `
       ${leftWidget}
       <div class="home-widget" onclick="switchTab('wallets')">
-        <div class="hw-kicker">🎁 ${topWallet ? escapeHtml(topWallet.name) : 'Wallets'}</div>
+        <div class="hw-kicker" style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+          <span>🎁 ${topWallet ? escapeHtml(topWallet.name) : 'Wallets'}</span>
+          ${topWallet ? `<button class="cc-edit-btn" type="button" style="padding:1px 6px;font-size:10.5px;" onclick="event.stopPropagation(); calibrateWalletBalance('${escapeJs(topWallet.id)}', ${Math.round(topWalletBal)}, 'set')">✏️ Set</button>` : ''}
+        </div>
         <div class="hw-main">${topWallet ? `${fmt(Math.max(topWalletBal, 0))} left` : '—'}</div>
         <div class="hw-sub">${topWallet ? `${fmt(topWallet.spent)} spent • ${fmt(topWallet.loaded)} loaded` : 'Gift card ledger'}</div>
       </div>
@@ -2017,12 +2020,18 @@ function renderWallets(a) {
       .map(([c, amt]) => `<span class="kpi-badge badge-muted" style="margin-right:4px;">${escapeHtml(c)}: ${fmt(amt)}</span>`)
       .join('') || '<span style="font-size:12px;color:var(--muted);">No wallet debits in this period</span>';
 
+    const anchorNote = w.isAnchored
+      ? `<div style="font-size:11px;color:var(--muted);margin:-2px 0 8px;">📌 Base ${fmt(Number(w.anchorBalance) || 0)} (${escapeHtml(w.anchorDate || 'today')}) • +${fmt(w.postAnchorLoaded || 0)} loaded • −${fmt(w.postAnchorSpent || 0)} spent since</div>`
+      : '';
+
     return `
       <div class="card wallet-card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
           <strong>${escapeHtml(w.name)}</strong>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <button class="btn btn-sm" type="button" onclick="calibrateWalletBalance('${escapeJs(w.id)}', ${Math.round(liveBal)})">✏️ Set Balance</button>
+          <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+            <button class="btn btn-sm" type="button" onclick="calibrateWalletBalance('${escapeJs(w.id)}', ${Math.round(liveBal)}, 'set')">✏️ Set Balance</button>
+            <button class="btn btn-sm" type="button" title="Add money / voucher load to ${escapeHtml(w.name)}" onclick="calibrateWalletBalance('${escapeJs(w.id)}', ${Math.round(liveBal)}, 'load')">+ Load</button>
+            <button class="btn btn-sm" type="button" title="Subtract spend from ${escapeHtml(w.name)}" onclick="calibrateWalletBalance('${escapeJs(w.id)}', ${Math.round(liveBal)}, 'spend')">− Spend</button>
             <select class="input" style="font-size:11.5px;padding:4px 7px;" onchange="setWalletMode('${w.id}', this.value)">
               <option value="on_spend" ${w.mode === 'on_spend' ? 'selected' : ''}>Count on actual spend</option>
               <option value="on_purchase" ${w.mode === 'on_purchase' ? 'selected' : ''}>Count on voucher purchase</option>
@@ -2038,11 +2047,12 @@ function renderWallets(a) {
             <div class="wallet-stat-lbl">Spent (${w.spendCount})</div>
             <div class="wallet-stat-val" style="color:var(--accent);">${fmt(w.spent)}</div>
           </div>
-          <div>
-            <div class="wallet-stat-lbl">${w.isAnchored ? 'Current Bal ✓' : 'Current Bal'}</div>
+          <div style="cursor:pointer;" onclick="calibrateWalletBalance('${escapeJs(w.id)}', ${Math.round(liveBal)}, 'set')" title="Tap to set exact current balance">
+            <div class="wallet-stat-lbl">${w.isAnchored ? 'Current Bal ✓' : 'Current Bal ✏️'}</div>
             <div class="wallet-stat-val" style="color:${liveBal >= 0 ? 'var(--green)' : 'var(--amber)'};">${fmt(liveBal)}</div>
           </div>
         </div>
+        ${anchorNote}
         <div>
           <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px;">Actual spend categories:</div>
           <div>${cats}</div>
@@ -2094,17 +2104,45 @@ function setWalletMode(walletId, mode) {
 
 let calibratingWallet = null;
 
-function calibrateWalletBalance(walletId, currentLiveBal) {
+function calibrateWalletBalance(walletId, currentLiveBal, actionMode = 'set') {
   const w = state.wallets.find(x => x.id === walletId);
   if (!w) return;
-  calibratingWallet = { id: walletId };
-  document.getElementById('walletBalModalTitle').textContent = `✏️ ${w.name} Balance`;
-  document.getElementById('walletBalModalSub').textContent =
-    `Enter your exact live balance in ${w.name} today — future loads & spends will auto-adjust from here across all periods:`;
+  calibratingWallet = { id: walletId, mode: actionMode, currentLiveBal: Number(currentLiveBal) || 0 };
+  const titleEl = document.getElementById('walletBalModalTitle');
+  const subEl = document.getElementById('walletBalModalSub');
   const inp = document.getElementById('walletBalInput');
-  inp.value = String(Math.max(0, Math.round(currentLiveBal)));
+  const resetBtn = document.getElementById('walletBalResetBtn');
+  const saveBtn = document.getElementById('walletBalSaveBtn');
+  const lbl = inp?.previousElementSibling;
+
+  if (actionMode === 'load') {
+    titleEl.textContent = `+ Add Load to ${w.name}`;
+    subEl.textContent = `Current balance: ${SpendEngine.fmtINR(currentLiveBal)}. Enter voucher / top-up amount added to ${w.name}:`;
+    if (lbl) lbl.textContent = 'Top-up Amount (₹)';
+    inp.value = '';
+    inp.placeholder = 'e.g. 2000';
+    if (resetBtn) resetBtn.style.display = 'none';
+    if (saveBtn) saveBtn.textContent = '+ Add Load';
+  } else if (actionMode === 'spend') {
+    titleEl.textContent = `− Log Spend from ${w.name}`;
+    subEl.textContent = `Current balance: ${SpendEngine.fmtINR(currentLiveBal)}. Enter amount spent from ${w.name}:`;
+    if (lbl) lbl.textContent = 'Spent Amount (₹)';
+    inp.value = '';
+    inp.placeholder = 'e.g. 240';
+    if (resetBtn) resetBtn.style.display = 'none';
+    if (saveBtn) saveBtn.textContent = '− Log Spend';
+  } else {
+    titleEl.textContent = `✏️ ${w.name} Balance`;
+    subEl.textContent =
+      `Enter your exact balance in ${w.name} right now (e.g. 563) — SpendLens will lock this in and auto-track future loads & spends:`;
+    if (lbl) lbl.textContent = 'Actual Current Balance (₹)';
+    inp.value = String(Math.max(0, Math.round(currentLiveBal)));
+    inp.placeholder = 'e.g. 563';
+    if (resetBtn) resetBtn.style.display = 'inline-block';
+    if (saveBtn) saveBtn.textContent = 'Save Balance';
+  }
   document.getElementById('walletBalModal').classList.add('open');
-  setTimeout(() => inp.focus(), 50);
+  setTimeout(() => { inp.focus(); if (actionMode === 'set') inp.select?.(); }, 50);
 }
 
 function getGyftrCaps() {
@@ -2246,14 +2284,19 @@ function renderRulesAndMemory() {
 
   const memEntries = Object.entries(state.merchantMemory);
   document.getElementById('memoryTableBody').innerHTML = memEntries.length
-    ? memEntries.map(([k, v]) => `
+    ? memEntries.map(([k, v]) => {
+        const renamed = v.displayName && v.displayName.toUpperCase() !== k.toUpperCase()
+          ? ` <span style="color:var(--accent);font-weight:600;">→ ${escapeHtml(v.displayName)}</span>`
+          : '';
+        return `
         <tr>
-          <td><strong>${escapeHtml(k)}</strong></td>
+          <td><strong>${escapeHtml(k)}</strong>${renamed}</td>
           <td>${catBadgeHtml(v.category)} <span style="font-size:11px;color:var(--muted);">(${escapeHtml(v.kind)})</span></td>
           <td><button class="btn btn-sm btn-danger" onclick="deleteMemory('${escapeJs(k)}')">×</button></td>
         </tr>
-      `).join('')
-    : '<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:18px;">No merchant overrides yet. Edit any transaction and check "Remember for this merchant".</td></tr>';
+      `;
+      }).join('')
+    : '<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:18px;">No merchant overrides yet. Tap any transaction to rename or categorize it and check "Remember for this merchant".</td></tr>';
 }
 
 function deleteRule(id) {
@@ -2278,7 +2321,7 @@ function openEditModal(txId) {
   if (!tx) return;
   editingTxId = txId;
 
-  document.getElementById('editModalTitle').textContent = tx.place;
+  document.getElementById('editModalTitle').textContent = 'Edit Transaction';
   document.getElementById('editModalSub').textContent = `${tx.date} ${tx.timeDisplay} • ${tx.account} • ${SpendEngine.fmtINR(tx.amount)} (${tx.drcr})`;
   const detEl = document.getElementById('editModalDetails');
   const extraInfo = [tx.kindReason, tx.sources.join(' + '), ...(tx.flags || [])].filter(Boolean).join(' • ');
@@ -2287,6 +2330,19 @@ function openEditModal(txId) {
     detEl.style.display = 'block';
   } else {
     detEl.style.display = 'none';
+  }
+
+  const merchInp = document.getElementById('editMerchantInput');
+  if (merchInp) merchInp.value = tx.place || '';
+  const origHint = document.getElementById('editOrigMerchantHint');
+  const rawBankPlace = (tx._rawPlace || '').trim();
+  if (origHint) {
+    if (rawBankPlace && rawBankPlace.toUpperCase() !== (tx.place || '').trim().toUpperCase()) {
+      origHint.textContent = `Original bank text: ${rawBankPlace}`;
+      origHint.style.display = 'block';
+    } else {
+      origHint.style.display = 'none';
+    }
   }
 
   const catSel = document.getElementById('editCategory');
@@ -2300,9 +2356,20 @@ function openEditModal(txId) {
 
   document.getElementById('editKind').value = tx.kind;
   document.getElementById('editNote').value = tx.note || '';
-  // Don't auto-remember multi-category merchants (e.g. SWIGGY = Food OR Instamart, AMAZON = Shopping OR Bills)
-  const isMultiCatMerchant = /^(SWIGGY|AMAZON|FLIPKART|PAYTM|GPAY|PHONEPE|UPI)$/i.test((tx.merchantKey || '').trim());
-  document.getElementById('editRemember').checked = !isMultiCatMerchant;
+
+  // Don't auto-remember multi-category or generic fallback merchants unless user explicitly checks it
+  const mk = (tx._rawMerchantKey || tx.merchantKey || '').trim();
+  const isGenericOrMulti =
+    !!tx._wasGenericAlert ||
+    /^(SWIGGY|SWIGGY INSTAMART|AMAZON|AMAZON\.IN|AMAZON PAY|FLIPKART|PAYTM|GPAY|PHONEPE|UPI|GYFTR)$/i.test((tx.merchantKey || '').trim()) ||
+    /\b(?:UPI PAYMENT|UPI RECEIVED|CARD SPEND|BANK TRANSFER|ACCOUNT TRANSFER|ACCOUNT CREDIT)\b/i.test(tx.place || '');
+  document.getElementById('editRemember').checked = !isGenericOrMulti;
+  const remLbl = document.getElementById('editRememberLabel');
+  if (remLbl) {
+    remLbl.innerHTML = isGenericOrMulti
+      ? `<strong>Apply to all "${escapeHtml(tx.place)}" transactions</strong> (leave unchecked to update only this transaction)`
+      : `<strong>Remember for this merchant</strong> (apply name &amp; category to all matching transactions)`;
+  }
   toggleWalletRow();
 
   document.getElementById('editModal').classList.add('open');
@@ -2315,13 +2382,28 @@ function toggleWalletRow() {
 
 function saveEditModal() {
   const raw = state.rawTransactions.find(t => t.id === editingTxId);
+  const classifiedTx = state.transactions.find(t => t.id === editingTxId);
   if (!raw) return;
 
+  const newPlaceRaw = (document.getElementById('editMerchantInput')?.value || '').trim();
   const kind = document.getElementById('editKind').value;
   const category = document.getElementById('editCategory').value;
   const note = document.getElementById('editNote').value.trim();
   const remember = document.getElementById('editRemember').checked;
   const walletId = (kind === 'wallet_topup' || kind === 'wallet_spend') ? document.getElementById('editWalletId').value : null;
+
+  // Preserve original raw bank text before first custom rename so merchantMemory matching always works
+  if (!raw.origPlace) raw.origPlace = raw.place || '';
+  if (!raw.origMerchantKey) raw.origMerchantKey = (classifiedTx?._rawMerchantKey || raw.merchantKey || raw.origPlace || '').toUpperCase().trim();
+
+  const finalPlace = newPlaceRaw || raw.place;
+  const placeChanged = finalPlace !== (classifiedTx?.place || raw.place);
+
+  if (placeChanged || raw.customPlace) {
+    raw.customPlace = finalPlace;
+    raw.place = finalPlace;
+    raw.merchantKey = finalPlace.toUpperCase();
+  }
 
   raw.kind = kind;
   raw.category = category;
@@ -2330,14 +2412,23 @@ function saveEditModal() {
   raw.manualOverride = true;
   raw.kindReason = 'Manually updated';
 
-  if (remember && raw.merchantKey) {
-    state.merchantMemory[raw.merchantKey] = { kind, category, walletId };
+  if (remember) {
+    const origKey = raw.origMerchantKey;
+    const cleanedKey = classifiedTx ? SpendEngine.cleanMerchantDisplayName(raw.origPlace) : '';
+    const memEntry = {
+      kind,
+      category,
+      walletId,
+      ...(finalPlace ? { displayName: finalPlace } : {})
+    };
+    if (origKey) state.merchantMemory[origKey] = memEntry;
+    if (cleanedKey && cleanedKey !== origKey) state.merchantMemory[cleanedKey] = memEntry;
   }
 
   document.getElementById('editModal').classList.remove('open');
   saveState();
   reclassifyAndRender();
-  showToast(remember ? `Saved & remembered rule for ${raw.merchantKey}` : 'Transaction updated');
+  showToast(remember ? `Saved & remembered "${finalPlace}" (${category}) ✓` : `Updated "${finalPlace}" ✓`);
 }
 
 // =========================================================================
@@ -3020,6 +3111,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (w) {
       delete w.anchorBalance;
       delete w.anchorDate;
+      delete w.anchorTimestamp;
       delete w.anchorTxIds;
       delete w.balanceOffset;
     }
@@ -3032,17 +3124,68 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!calibratingWallet) return;
     const w = state.wallets.find(x => x.id === calibratingWallet.id);
     const val = parseFloat(document.getElementById('walletBalInput').value);
-    if (!w || !Number.isFinite(val)) return showToast('Enter a valid rupee amount.');
+    if (!w || !Number.isFinite(val) || val < 0) return showToast('Enter a valid rupee amount.');
+
+    const now = new Date();
+    const todayIso = toIsoDate(now);
+    const time24 = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const nowTs = `${todayIso}T${time24}:${String(now.getSeconds()).padStart(2, '0')}`;
+    const mode = calibratingWallet.mode || 'set';
+
+    if (mode === 'load' || mode === 'spend') {
+      if (val <= 0) return showToast('Enter an amount greater than ₹0.');
+      const isLoad = mode === 'load';
+      const manualTx = {
+        id: `mw_${Date.now().toString(36)}`,
+        source: 'manual',
+        sources: ['manual'],
+        date: todayIso,
+        time: time24,
+        timeDisplay: time24,
+        timestamp: nowTs,
+        place: isLoad ? `${w.name.toUpperCase()} — TOP-UP` : `${w.name.toUpperCase()} — SPEND`,
+        merchantKey: isLoad ? `${w.name.toUpperCase()} — TOP-UP` : w.name.toUpperCase(),
+        amount: Math.round(val * 100) / 100,
+        drcr: 'DR',
+        account: w.name,
+        bank: w.name,
+        walletId: w.id,
+        axioExpense: '',
+        axioIncome: '',
+        axioCategory: '',
+        category: isLoad ? 'WALLET TOP-UP' : (w.defaultCategory || 'ONLINE FOOD'),
+        kind: isLoad ? 'wallet_topup' : 'wallet_spend',
+        kindReason: `Manual ${w.name} ${isLoad ? 'top-up' : 'spend'}`,
+        tags: '#ManualWallet',
+        note: `Manual ${w.name} ${isLoad ? 'load' : 'spend'}`,
+        manualOverride: true,
+        duplicateOf: null,
+        flags: ['Manual entry']
+      };
+      state.rawTransactions.push(manualTx);
+      closeWalBal();
+      saveState();
+      reclassifyAndRender();
+      showToast(`${isLoad ? 'Added' : 'Logged'} ${SpendEngine.fmtINR(val)} ${isLoad ? 'to' : 'from'} ${w.name} ✓`);
+      return;
+    }
+
+    // 'set' mode: Lock exact current balance right now; any future loads/spends adjust from here automatically!
+    const existingWalletTxs = (state.transactions || [])
+      .filter(t => !t.duplicateOf && t.walletId === w.id && (t.kind === 'wallet_topup' || t.kind === 'wallet_spend'));
+    let maxExistingTs = nowTs;
+    for (const t of existingWalletTxs) {
+      if ((t.timestamp || '') > maxExistingTs) maxExistingTs = t.timestamp;
+    }
     w.anchorBalance = Math.round(val * 100) / 100;
-    w.anchorDate = toIsoDate(new Date());
-    w.anchorTxIds = (state.transactions || [])
-      .filter(t => !t.duplicateOf && t.walletId === w.id && (t.kind === 'wallet_topup' || t.kind === 'wallet_spend'))
-      .map(t => t.id);
+    w.anchorDate = todayIso;
+    w.anchorTimestamp = maxExistingTs;
+    w.anchorTxIds = existingWalletTxs.map(t => t.id);
     delete w.balanceOffset;
     closeWalBal();
     saveState();
     renderAll();
-    showToast(`Locked ${w.name} balance to ${SpendEngine.fmtINR(val)} ✓`);
+    showToast(`Locked ${w.name} balance to ${SpendEngine.fmtINR(val)} — tracking live from now ✓`);
   });
 
   // Edit Regalia Gold GyFTR / SmartBuy Caps

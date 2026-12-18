@@ -1065,18 +1065,28 @@ const SpendEngine = (() => {
         }
       }
 
-      const rawPlace = t.place || '';
-      const rawMerchantKey = (t.merchantKey || rawPlace).toUpperCase().trim();
-      const wasGenericAlert = !t.manualOverride && !t.isSwiggyReceipt && !t.isOrderReceipt && !t.isGyftrVoucher && isGenericAlertPlace(rawPlace);
-      const isPromoSpam = !t.manualOverride && PROMO_OR_SPAM_PLACE_RE.test(`${rawPlace} ${t.note || ''}`);
+      const rawPlace = t.origPlace || t.place || '';
+      const rawMerchantKey = (t.origMerchantKey || t.merchantKey || rawPlace).toUpperCase().trim();
+      const hasCustomPlace = !!(t.customPlace && String(t.customPlace).trim());
+      const wasGenericAlert = !hasCustomPlace && !t.manualOverride && !t.isSwiggyReceipt && !t.isOrderReceipt && !t.isGyftrVoucher && isGenericAlertPlace(rawPlace);
+      const isPromoSpam = !hasCustomPlace && !t.manualOverride && PROMO_OR_SPAM_PLACE_RE.test(`${rawPlace} ${t.note || ''}`);
 
-      let place = rawPlace;
-      if (!t.manualOverride && !t.isSwiggyReceipt && !t.isOrderReceipt && !t.isGyftrVoucher && !isPromoSpam) {
+      let place = hasCustomPlace ? String(t.customPlace).trim() : (t.place || '');
+      if (!hasCustomPlace && !t.manualOverride && !t.isSwiggyReceipt && !t.isOrderReceipt && !t.isGyftrVoucher && !isPromoSpam) {
         place = wasGenericAlert
           ? formatFallbackBankPlace(rawPlace, bank, account, t.drcr, t.note)
           : cleanMerchantDisplayName(rawPlace);
       }
-      const merchantKey = cleanMerchantDisplayName(place) || rawMerchantKey;
+      let merchantKey = hasCustomPlace
+        ? place.toUpperCase()
+        : (cleanMerchantDisplayName(place) || rawMerchantKey);
+
+      // Apply user-remembered custom merchant display name (from "Remember for this merchant" rename!)
+      const remembered = !hasCustomPlace && (merchantMemory[rawMerchantKey] || merchantMemory[merchantKey]);
+      if (remembered && remembered.displayName) {
+        place = remembered.displayName;
+        merchantKey = remembered.displayName.toUpperCase();
+      }
 
       return {
         ...t,
@@ -1792,17 +1802,21 @@ const SpendEngine = (() => {
       const allWalletTx = allActive.filter(t => t.walletId === w.id && (t.kind === 'wallet_topup' || t.kind === 'wallet_spend'));
       let liveBalance;
       let isAnchored = false;
+      let postAnchorLoaded = 0;
+      let postAnchorSpent = 0;
       if (w.anchorBalance !== undefined && w.anchorBalance !== null && Number.isFinite(Number(w.anchorBalance))) {
         isAnchored = true;
         const anchorSet = new Set(Array.isArray(w.anchorTxIds) ? w.anchorTxIds : []);
+        const anchorTs = w.anchorTimestamp || '';
         const anchorDate = w.anchorDate || '';
-        let deltaAfterAnchor = 0;
         for (const t of allWalletTx) {
           if (anchorSet.has(t.id)) continue;
-          if (anchorDate && (t.date || '') < anchorDate) continue;
-          deltaAfterAnchor += (t.kind === 'wallet_topup' ? t.amount : -t.amount);
+          if (anchorTs && (t.timestamp || '') <= anchorTs) continue;
+          if (!anchorTs && anchorDate && (t.date || '') < anchorDate) continue;
+          if (t.kind === 'wallet_topup') postAnchorLoaded += t.amount;
+          else postAnchorSpent += t.amount;
         }
-        liveBalance = Number(w.anchorBalance) + deltaAfterAnchor;
+        liveBalance = Number(w.anchorBalance) + postAnchorLoaded - postAnchorSpent;
       } else {
         // Modern reconciled wallet window (from 2026-12-01 onward, carrying seamlessly into 2027+)
         const modernTx = allWalletTx.filter(t => (t.date || '') >= '2026-12-01');
@@ -1819,6 +1833,8 @@ const SpendEngine = (() => {
         remaining: loaded - spent,
         liveBalance,
         isAnchored,
+        postAnchorLoaded,
+        postAnchorSpent,
         topupCount: topups.length,
         spendCount: spendsFromWallet.length,
         catBreakdown
