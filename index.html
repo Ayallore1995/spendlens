@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" href="icon-192.png" />
   <title>SpendLens — Personal Spend & Wallet Tracker</title>
-  <link rel="stylesheet" href="styles.css?v=50" />
+  <link rel="stylesheet" href="styles.css?v=51" />
 </head>
 <body>
   <div class="app-shell">
@@ -642,7 +642,7 @@
             <option value="infinia">HDFC Infinia (₹10L/yr waiver)</option>
             <option value="millennia">HDFC Millennia (₹1L/yr + ₹1L/qtr)</option>
             <option value="sbi_cashback">SBI Cashback (₹2L/yr waiver + ₹1L/mo cap)</option>
-            <option value="hsbc_live_plus">HSBC Live+ (₹2L/yr waiver + ₹10k/mo 10% cap)</option>
+            <option value="hsbc_live_plus">HSBC Live+ (₹2L/yr waiver + ₹12k/mo 10% cap)</option>
             <option value="axis_atlas">Axis Atlas (₹3L / ₹7.5L / ₹15L tiers)</option>
             <option value="axis_airtel">Axis Airtel (₹2L/yr waiver)</option>
             <option value="amex_plat_travel">AmEx Platinum Travel (₹1.9L / ₹4L/yr)</option>
@@ -828,8 +828,8 @@
     </button>
   </nav>
 
-  <script src="engine.js?v=50"></script>
-  <script src="app.js?v=50"></script>
+  <script src="engine.js?v=51"></script>
+  <script src="app.js?v=51"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});

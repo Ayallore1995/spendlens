@@ -2498,7 +2498,7 @@ const CARD_PRESETS = {
   infinia: { name: 'Infinia', targets: [1000000], period: 'annual_card', subTarget: 0, subPeriod: 'quarterly' },
   millennia: { name: 'Millennia', targets: [100000], period: 'annual_card', subTarget: 100000, subPeriod: 'quarterly' },
   sbi_cashback: { name: 'SBI Cashback', targets: [200000], period: 'annual_card', subTarget: 100000, subPeriod: 'monthly' },
-  hsbc_live_plus: { name: 'HSBC Live+', targets: [200000], period: 'annual_card', subTarget: 10000, subPeriod: 'monthly' },
+  hsbc_live_plus: { name: 'HSBC Live+', targets: [200000], period: 'annual_card', subTarget: 12000, subPeriod: 'monthly' },
   axis_atlas: { name: 'Axis Atlas', targets: [300000, 750000, 1500000], period: 'annual_card', subTarget: 0, subPeriod: 'quarterly' },
   axis_airtel: { name: 'Axis Airtel', targets: [200000], period: 'annual_card', subTarget: 0, subPeriod: 'quarterly' },
   amex_plat_travel: { name: 'AmEx Platinum Travel', targets: [190000, 400000], period: 'annual_card', subTarget: 0, subPeriod: 'quarterly' },
