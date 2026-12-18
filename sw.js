@@ -1,4 +1,4 @@
-const CACHE_NAME = 'spendlens-v57';
+const CACHE_NAME = 'spendlens-v58';
 const ASSETS = [
   './',
   './index.html',

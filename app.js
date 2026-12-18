@@ -229,6 +229,9 @@ async function loadState() {
             return w;
           })
         : [...SpendEngine.DEFAULT_WALLETS];
+      if (!state.wallets.some(w => w.id === 'bigbasket_wallet')) {
+        state.wallets.splice(1, 0, { id: 'bigbasket_wallet', name: 'BigBasket Wallet', mode: 'on_spend', defaultCategory: 'GROCERIES' });
+      }
       if (!state.wallets.some(w => w.id === 'other_vouchers')) {
         state.wallets.push({ id: 'other_vouchers', name: 'Other Gift Cards (GyFTR)', mode: 'on_purchase', defaultCategory: 'SHOPPING' });
       }
@@ -1921,8 +1924,9 @@ function renderWallets(a) {
   // 1b. Render Regalia Gold GyFTR / SmartBuy Monthly Voucher Cap Tracker
   renderGyftrTracker();
 
-  // 2. Render Wallets & Gift Cards
-  document.getElementById('walletGrid').innerHTML = a.walletLedger.map(w => {
+  // 2. Render Wallets & Gift Cards (hide empty Other Gift Cards placeholder when ₹0 loaded & ₹0 spent)
+  const visibleWallets = a.walletLedger.filter(w => w.id !== 'other_vouchers' || w.loaded > 0 || w.spent > 0);
+  document.getElementById('walletGrid').innerHTML = visibleWallets.map(w => {
     const wObj = state.wallets.find(x => x.id === w.id);
     const offset = Number(wObj?.balanceOffset) || 0;
     const adjustedBal = w.remaining + offset;
@@ -2006,25 +2010,19 @@ function setWalletMode(walletId, mode) {
   }
 }
 
+let calibratingWallet = null;
+
 function calibrateWalletBalance(walletId, rawRemaining, currentAdjusted) {
   const w = state.wallets.find(x => x.id === walletId);
   if (!w) return;
-  const input = prompt(`Enter your actual current ${w.name} balance (₹).\n(Leave blank or cancel to keep as-is; enter "reset" to clear calibration.)`, String(Math.max(0, currentAdjusted)));
-  if (input === null) return;
-  const trimmed = input.trim().toLowerCase();
-  if (trimmed === 'reset') {
-    delete w.balanceOffset;
-    saveState();
-    renderAll();
-    showToast(`Reset ${w.name} balance calibration.`);
-    return;
-  }
-  const actual = parseFloat(trimmed.replace(/[₹,]/g, ''));
-  if (!Number.isFinite(actual)) return showToast('Enter a valid number.');
-  w.balanceOffset = Math.round(actual - rawRemaining);
-  saveState();
-  renderAll();
-  showToast(`Calibrated ${w.name} balance to ${SpendEngine.fmtINR(actual)} ✓`);
+  calibratingWallet = { id: walletId, rawRemaining };
+  document.getElementById('walletBalModalTitle').textContent = `✏️ ${w.name} Balance`;
+  document.getElementById('walletBalModalSub').textContent =
+    `Auto-calculated from this period: ${SpendEngine.fmtINR(rawRemaining)}. Enter your exact current balance in ${w.name} to lock it in:`;
+  const inp = document.getElementById('walletBalInput');
+  inp.value = String(Math.max(0, Math.round(currentAdjusted)));
+  document.getElementById('walletBalModal').classList.add('open');
+  setTimeout(() => inp.focus(), 50);
 }
 
 function getGyftrCaps() {
@@ -2082,11 +2080,12 @@ function renderGyftrTracker() {
     const hay = `${t.walletId || ''} ${t.place || ''} ${t.note || ''} ${(t.flags || []).join(' ')}`.toUpperCase();
     if (hay.includes('AMAZON_PAY') || hay.includes('AMAZON PAY')) brand = 'Amazon Pay';
     else if (hay.includes('SWIGGY')) brand = 'Swiggy Money';
+    else if (hay.includes('BIGBASKET') || hay.includes('BIG BASKET')) brand = 'BigBasket';
     else if (hay.includes('ZOMATO')) brand = 'Zomato';
     else if (hay.includes('UBER')) brand = 'Uber';
     else if (hay.includes('FLIPKART')) brand = 'Flipkart';
     else if (hay.includes('MYNTRA')) brand = 'Myntra';
-    else if (hay.includes('BLINKIT') || hay.includes('BIGBASKET')) brand = 'Grocery Voucher';
+    else if (hay.includes('BLINKIT')) brand = 'Blinkit';
 
     brandTotals[brand] = (brandTotals[brand] || 0) + t.amount;
     const { cfg } = findCardConfig(t.account || '');
@@ -2927,6 +2926,31 @@ document.addEventListener('DOMContentLoaded', () => {
   // Clean up any legacy Gemini API key if previously stored
   localStorage.removeItem('spendlens_gemini_key');
   localStorage.removeItem('spendlens_ai_chat');
+
+  // Wallet Balance Calibration Modal
+  const closeWalBal = () => document.getElementById('walletBalModal').classList.remove('open');
+  document.getElementById('walletBalCloseBtn')?.addEventListener('click', closeWalBal);
+  document.getElementById('walletBalCancelBtn')?.addEventListener('click', closeWalBal);
+  document.getElementById('walletBalResetBtn')?.addEventListener('click', () => {
+    if (!calibratingWallet) return;
+    const w = state.wallets.find(x => x.id === calibratingWallet.id);
+    if (w) delete w.balanceOffset;
+    closeWalBal();
+    saveState();
+    renderAll();
+    showToast(`Reset ${w?.name || 'wallet'} to auto balance.`);
+  });
+  document.getElementById('walletBalSaveBtn')?.addEventListener('click', () => {
+    if (!calibratingWallet) return;
+    const w = state.wallets.find(x => x.id === calibratingWallet.id);
+    const val = parseFloat(document.getElementById('walletBalInput').value);
+    if (!w || !Number.isFinite(val)) return showToast('Enter a valid rupee amount.');
+    w.balanceOffset = Math.round(val - calibratingWallet.rawRemaining);
+    closeWalBal();
+    saveState();
+    renderAll();
+    showToast(`Set ${w.name} balance to ${SpendEngine.fmtINR(val)} ✓`);
+  });
 
   // Edit Regalia Gold GyFTR / SmartBuy Caps
   document.getElementById('editGyftrCapsBtn')?.addEventListener('click', () => {

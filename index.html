@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" href="icon-192.png" />
   <title>SpendLens — Personal Spend & Wallet Tracker</title>
-  <link rel="stylesheet" href="styles.css?v=57" />
+  <link rel="stylesheet" href="styles.css?v=58" />
 </head>
 <body>
   <div class="app-shell">
@@ -602,6 +602,28 @@
     </div>
   </div>
 
+  <!-- SET WALLET BALANCE MODAL (Android WebView safe — no native prompt()) -->
+  <div class="modal-backdrop" id="walletBalModal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <h3 id="walletBalModalTitle" style="margin:0;">✏️ Set Wallet Balance</h3>
+        <button class="btn btn-sm" id="walletBalCloseBtn" type="button">✕</button>
+      </div>
+      <p style="font-size:12px;color:var(--muted);margin-bottom:10px;" id="walletBalModalSub">
+        Enter your actual current balance (₹) to calibrate for prior-month carryover or un-synced wallet orders.
+      </p>
+      <div class="form-row">
+        <label>Actual Current Balance (₹)</label>
+        <input type="number" class="input" id="walletBalInput" step="1" placeholder="e.g. 751" />
+      </div>
+      <div class="modal-actions">
+        <button class="btn" id="walletBalResetBtn" type="button" style="margin-right:auto;">Reset Auto</button>
+        <button class="btn" id="walletBalCancelBtn" type="button">Cancel</button>
+        <button class="btn btn-primary" id="walletBalSaveBtn" type="button">Save Balance</button>
+      </div>
+    </div>
+  </div>
+
   <!-- PASTE BACKUP MODAL (handles large pastes cleanly on Android WebView) -->
   <div class="modal-backdrop" id="pasteBackupModal">
     <div class="modal">
@@ -860,8 +882,8 @@
     </button>
   </nav>
 
-  <script src="engine.js?v=57"></script>
-  <script src="app.js?v=57"></script>
+  <script src="engine.js?v=58"></script>
+  <script src="app.js?v=58"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});

@@ -45,6 +45,7 @@ const SpendEngine = (() => {
 
   const DEFAULT_WALLETS = [
     { id: 'swiggy_money', name: 'Swiggy Money', mode: 'on_spend', defaultCategory: 'ONLINE FOOD' },
+    { id: 'bigbasket_wallet', name: 'BigBasket Wallet', mode: 'on_spend', defaultCategory: 'GROCERIES' },
     { id: 'amazon_pay', name: 'Amazon Pay', mode: 'on_spend', defaultCategory: 'SHOPPING' },
     { id: 'zomato_credits', name: 'Zomato Credits', mode: 'on_purchase', defaultCategory: 'ONLINE FOOD' },
     { id: 'uber_cash', name: 'Uber Cash', mode: 'on_purchase', defaultCategory: 'CAB / AUTO / COMMUTE' },
@@ -354,16 +355,21 @@ const SpendEngine = (() => {
       return null;
     }
 
-    // 2a. GyFTR / SmartBuy / Woohoo Voucher Delivery Emails (identifies exact brand: Amazon Pay vs Swiggy Money vs Zomato etc.)
+    // 2a. GyFTR / SmartBuy / Woohoo Voucher Delivery Emails (identifies exact brand: Amazon Pay vs Swiggy Money vs BigBasket vs Zomato etc.)
     if (/(gyftr|woohoo|pinelabs|qwikcilver)/i.test(fromLower) && /(voucher|gift\s*card|e-gift|swiggy|amazon\s*pay|zomato|uber|bigbasket|myntra|flipkart)/i.test(lower)) {
-      const cleanFull = fullText.replace(/&#8377;|&#x20b9;/gi, '₹');
-      const amtM = cleanFull.match(/(?:worth|value|amount|denomination|of|for)?\s*(?:INR|Rs\.?|₹)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+      // Strip "up to Rs. 50,000" / "maximum balance Rs. 50,000" T&C lines before extracting denomination!
+      const cleanFull = fullText
+        .replace(/&#8377;|&#x20b9;/gi, '₹')
+        .replace(/(?:maximum|max|up\s*to|limit\s*of|hold|load)[^.\n]{0,50}?(?:INR|Rs\.?|₹)\s*[0-9,]+/gi, ' ');
+      const amtM = cleanFull.match(/(?:worth|value|denomination|face\s*value|voucher\s*(?:of|amount)|amount\s*paid|order\s*amount)\s*[:\-]?\s*(?:INR|Rs\.?|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i)
+        || cleanFull.match(/(?:INR|Rs\.?|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i);
       const amount = amtM ? parseAmount(amtM[1]) : 0;
-      if (amount >= 50) {
+      if (amount >= 50 && amount <= 25000) {
         let targetWallet = null;
         let brandLabel = 'VOUCHER';
         if (/amazon\s*pay/i.test(cleanFull)) { targetWallet = 'amazon_pay'; brandLabel = 'AMAZON PAY'; }
         else if (/swiggy/i.test(cleanFull)) { targetWallet = 'swiggy_money'; brandLabel = 'SWIGGY MONEY'; }
+        else if (/big\s*basket|bb\s*wallet/i.test(cleanFull)) { targetWallet = 'bigbasket_wallet'; brandLabel = 'BIGBASKET'; }
         else if (/zomato/i.test(cleanFull)) { targetWallet = 'zomato_credits'; brandLabel = 'ZOMATO'; }
         else if (/uber/i.test(cleanFull)) { targetWallet = 'uber_cash'; brandLabel = 'UBER'; }
         else {
@@ -417,7 +423,7 @@ const SpendEngine = (() => {
         !/(swiggy money.*credited|gift card|voucher|offer|coupon|unsubscribe.*promo)/i.test(subjLower)) {
       const cleanFull = fullText.replace(/&#8377;|&#x20b9;/gi, '₹');
       const isInstamart = /instamart/i.test(fromLower) || /instamart/i.test(subjLower) || /swiggy instamart/i.test(cleanFull);
-      const NUM = '([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)';
+      const NUM = '([0-9][0-9,]*(?:\\.[0-9]{1,2})?)';
       const CUR = '(?:INR|Rs\\.?|₹)';
 
       let amount = 0;
@@ -508,14 +514,14 @@ const SpendEngine = (() => {
           merchantKey: isInstamart ? 'SWIGGY INSTAMART' : (restaurant ? `SWIGGY — ${restaurant.toUpperCase()}` : 'SWIGGY'),
           amount,
           drcr: 'DR',
-          account: isInstamart ? 'Swiggy Instamart' : 'Swiggy Food',
-          bank: 'Swiggy Money',
-          walletId: 'swiggy_money',
+          account: isInstamart ? 'Swiggy Instamart' : (paidWithSwiggyMoney ? 'Swiggy Money' : 'Swiggy Food'),
+          bank: (isInstamart || paidWithSwiggyMoney) ? 'Swiggy Money' : 'Swiggy',
+          walletId: (isInstamart || paidWithSwiggyMoney) ? 'swiggy_money' : null,
           axioExpense: '',
           axioIncome: '',
           axioCategory: '',
           category: isInstamart ? 'GROCERIES' : 'ONLINE FOOD',
-          kind: 'wallet_spend',
+          kind: (isInstamart || paidWithSwiggyMoney) ? 'wallet_spend' : 'expense',
           kindReason: noteText,
           tags: '#SwiggyReceipt',
           note: noteText,
@@ -538,7 +544,7 @@ const SpendEngine = (() => {
       const appLabel = isZomato ? 'Zomato' : isBigBasket ? 'BigBasket' : isBlinkit ? 'Blinkit' : 'Zepto';
       const orderCategory = isZomato ? 'ONLINE FOOD' : 'GROCERIES';
 
-      const NUM = '([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)';
+      const NUM = '([0-9][0-9,]*(?:\\.[0-9]{1,2})?)';
       const CUR = '(?:INR|Rs\\.?|₹)';
       const totM = cleanFull.match(new RegExp(`(?:Grand\\s*Total|Order\\s*Total|Total\\s*Paid|Net\\s*Payable|Amount\\s*Paid|Bill\\s*Total|Final\\s*Amount|Total\\s*Bill)\\s*[:\\-]?\\s*${CUR}?\\s*${NUM}`, 'i'))
         || cleanFull.match(new RegExp(`${CUR}\\s*${NUM}`, 'i'));
@@ -1109,17 +1115,94 @@ const SpendEngine = (() => {
             break outer;
           }
 
-          // 3c. Same-minute exact duplicate in same source
+          // 3c. Same-minute exact duplicate in same source (e.g. Axio logging duplicate bank SMS at exact same minute)
           if (prev.source === tx.source && prev.date === tx.date && prev.time === tx.time &&
-              prev.merchantKey === tx.merchantKey && prev.account === tx.account) {
-            if (!tx.flags.includes('Possible duplicate (same minute)')) tx.flags.push('Possible duplicate (same minute)');
-            if (!prev.flags.includes('Possible duplicate (same minute)')) prev.flags.push('Possible duplicate (same minute)');
+              prev.merchantKey === tx.merchantKey && prev.account === tx.account && !tx.manualOverride) {
+            dupMatch = prev;
+            tx.duplicateOf = prev.id;
+            // If user categorized one of the duplicate Axio rows more specifically (e.g. GROCERIES on GyFTR), preserve it!
+            if (tx.axioCategory && (!prev.axioCategory || /^(SHOPPING|UNKNOWN)$/i.test(prev.axioCategory)) && !/^(SHOPPING|UNKNOWN)$/i.test(tx.axioCategory)) {
+              prev.axioCategory = tx.axioCategory;
+            }
+            if (!prev.flags.includes('Deduped duplicate SMS')) prev.flags.push('Deduped duplicate SMS');
+            break outer;
           }
         }
       }
       if (!dupMatch) {
         if (!seenByRupee.has(rKey)) seenByRupee.set(rKey, []);
         seenByRupee.get(rKey).push(tx);
+      }
+    }
+
+    // Pass 3.5: Heal legacy truncated 3-digit Swiggy receipts, silence orphan GyFTR emails, and pair GyFTR top-ups to exact wallets!
+    const activeSwiggyReal = list.filter(t => !t.duplicateOf && t.amount >= 1000 && (/SWIGGY/i.test(t.place) || t.walletId === 'swiggy_money'));
+    for (const tx of list) {
+      if (tx.duplicateOf) continue;
+      // A) Orphan GyFTR voucher delivery emails never represent a separate bank debit (also eliminates legacy ₹50,000 T&C matches!)
+      if (tx.isGyftrVoucher || tx.account === 'GyFTR Voucher Email') {
+        tx.kind = 'verification';
+        tx.walletId = null;
+        tx.kindReason = 'Voucher email metadata (not a separate charge)';
+        continue;
+      }
+      // B) Heal legacy 3-digit truncated Swiggy receipts (e.g. 1279 -> 127, 1807 -> 180, 1260 -> 126)
+      if (tx.isSwiggyReceipt && tx.amount >= 100 && tx.amount <= 999) {
+        const parent = activeSwiggyReal.find(r => r.id !== tx.id && Math.abs(r._dayNum - tx._dayNum) <= 1 && Math.floor(r.amount / 10) === tx.amount);
+        if (parent) {
+          tx.duplicateOf = parent.id;
+          continue;
+        }
+      }
+      // C) Legacy card-paid Swiggy Food receipts (swiggyPaidViaWallet === false) must not drain Swiggy Money
+      if (tx.isSwiggyReceipt && tx.swiggyType === 'food' && tx.swiggyPaidViaWallet === false && tx.walletId === 'swiggy_money' && !tx.manualOverride) {
+        tx.walletId = null;
+        tx.kind = 'expense';
+        tx.bank = 'Swiggy';
+      }
+    }
+
+    // D) Deterministic GyFTR -> Wallet attribution when no GyFTR email matched yet
+    const walletMirrors = list.filter(t => !t.duplicateOf && t.kind === 'wallet_credit_mirror' && t.walletId);
+    const usedMirrors = new Set();
+    const swiggySpends = list.filter(t => !t.duplicateOf && t.kind === 'wallet_spend' && t.walletId === 'swiggy_money');
+    const toMins = (hhmm) => {
+      const [h, m] = String(hhmm || '00:00').split(':').map(Number);
+      return (h || 0) * 60 + (m || 0);
+    };
+
+    for (const tx of list) {
+      if (tx.duplicateOf || tx.manualOverride) continue;
+      if (tx.kind === 'wallet_topup' && tx.walletId === 'other_vouchers') {
+        // 1. Exact same-day wallet CR mirror (e.g. +₹2,000 CR on Swiggy Money)
+        const mirror = walletMirrors.find(m => !usedMirrors.has(m.id) && Math.abs(m._dayNum - tx._dayNum) === 0 && Math.abs(m.amount - tx.amount) <= 1);
+        if (mirror) {
+          usedMirrors.add(mirror.id);
+          tx.walletId = mirror.walletId;
+          const wName = (walletMap[mirror.walletId]?.name || mirror.walletId).toUpperCase();
+          tx.place = `GYFTR — ${wName}`;
+          tx.merchantKey = tx.place;
+          tx.kindReason = `Paired with ${walletMap[mirror.walletId]?.name || 'wallet'} load`;
+          continue;
+        }
+        // 2. Axio GROCERIES tag on GyFTR -> BigBasket Wallet
+        if ((tx.axioCategory || '').toUpperCase() === 'GROCERIES') {
+          tx.walletId = 'bigbasket_wallet';
+          tx.place = 'GYFTR — BIGBASKET';
+          tx.merchantKey = tx.place;
+          tx.kindReason = 'GyFTR (Groceries) -> BigBasket Wallet';
+          continue;
+        }
+        // 3. Followed within 45 minutes on the same day by a Swiggy Money spend
+        const txM = toMins(tx.time);
+        const nearSwiggy = swiggySpends.find(s => s.date === tx.date && (toMins(s.time) - txM) >= 0 && (toMins(s.time) - txM) <= 45);
+        if (nearSwiggy) {
+          tx.walletId = 'swiggy_money';
+          tx.place = 'GYFTR — SWIGGY MONEY';
+          tx.merchantKey = tx.place;
+          tx.kindReason = 'Paired with immediate Swiggy Money spend';
+          continue;
+        }
       }
     }
 
