@@ -593,6 +593,7 @@ const SpendEngine = (() => {
         const place = isZomato && restaurant ? `ZOMATO — ${restaurant.toUpperCase()}` : appName;
         const noteText = itemsSummary ? `Items: ${itemsSummary}` : (restaurant ? `Restaurant: ${restaurant}` : `${appLabel} order receipt`);
 
+        const paidWithBBWallet = isBigBasket && /bb\s*wallet|big\s*basket\s*wallet|wallet\s*balance/i.test(cleanFull);
         return {
           id: makeId('ord', [appName, isoDate, time24, place, amount]),
           source: 'gmail',
@@ -602,6 +603,7 @@ const SpendEngine = (() => {
           orderAppLabel: appLabel,
           orderCategory,
           orderRestaurant: restaurant,
+          paidWithBBWallet,
           swiggyItems: itemsSummary,
           date: isoDate,
           time: time24,
@@ -611,14 +613,14 @@ const SpendEngine = (() => {
           merchantKey: place,
           amount,
           drcr: 'DR',
-          account: `${appLabel} Order`,
-          bank: appLabel,
-          walletId: null,
+          account: paidWithBBWallet ? 'BigBasket Wallet' : `${appLabel} Order`,
+          bank: paidWithBBWallet ? 'BigBasket Wallet' : appLabel,
+          walletId: paidWithBBWallet ? 'bigbasket_wallet' : null,
           axioExpense: '',
           axioIncome: '',
           axioCategory: '',
           category: orderCategory,
-          kind: 'expense',
+          kind: paidWithBBWallet ? 'wallet_spend' : 'expense',
           kindReason: noteText,
           tags: '#OrderReceipt',
           note: noteText,
@@ -1194,6 +1196,13 @@ const SpendEngine = (() => {
         tx.walletId = null;
         tx.kind = 'expense';
         tx.bank = 'Swiggy';
+      }
+      // C2) Unmatched BigBasket order receipt email (no bank/card debit matched it) -> paid via BigBasket Wallet!
+      if (tx.isOrderReceipt && tx.orderApp === 'BIGBASKET' && !tx.walletId && !tx.manualOverride) {
+        tx.walletId = 'bigbasket_wallet';
+        tx.kind = 'wallet_spend';
+        tx.account = 'BigBasket Wallet';
+        tx.bank = 'BigBasket Wallet';
       }
     }
 
