@@ -838,7 +838,10 @@ function renderOverview(scoped, a) {
       bannerBox.innerHTML = `
         <div class="due-banner ${urgent ? 'urgent' : ''}" onclick="switchTab('wallets')">
           <span><strong>⏰ ${escapeHtml(top.hasNickname ? top.nickname : top.account)}</strong> bill due <strong>${whenTxt}</strong> (${fmt(top.billedSpend)} billed)${dueSoon.length > 1 ? ` +${dueSoon.length - 1} more` : ''}</span>
-          <span style="font-weight:700;white-space:nowrap;">View →</span>
+          <span style="display:flex;gap:6px;align-items:center;white-space:nowrap;">
+            <button class="cc-edit-btn" type="button" style="color:var(--green);border-color:rgba(16,185,129,.45);background:rgba(16,185,129,.12);" onclick="event.stopPropagation(); markCardPaid('${escapeJs(top.account)}','${escapeJs(top.cycleKey)}')">✓ Paid</button>
+            <span style="font-weight:700;">View →</span>
+          </span>
         </div>
       `;
     } else {
@@ -895,7 +898,10 @@ function renderOverview(scoped, a) {
   if (widgetsEl) {
     const leftWidget = unpaidBillCard
       ? `<div class="home-widget" onclick="switchTab('wallets')">
-           <div class="hw-kicker">⏰ Unpaid CC Bill</div>
+           <div class="hw-kicker" style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+             <span>⏰ Unpaid CC Bill</span>
+             <button class="cc-edit-btn" type="button" style="padding:1px 6px;font-size:10.5px;color:var(--green);" onclick="event.stopPropagation(); markCardPaid('${escapeJs(unpaidBillCard.account)}','${escapeJs(unpaidBillCard.cycleKey)}')">✓ Paid</button>
+           </div>
            <div class="hw-main">${escapeHtml(unpaidBillCard.nickname)}</div>
            <div class="hw-sub" style="color:${unpaidBillCard.daysUntilDue <= 5 ? 'var(--amber)' : 'var(--muted)'};">
              Due in ${unpaidBillCard.daysUntilDue}d • ${fmt(unpaidBillCard.billedSpend)}
@@ -1776,6 +1782,7 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
       milestoneRemaining,
       paidAmount,
       paidThisPeriod: isPaid,
+      markedPaidThisCycle,
       txCount,
       daysUntilDue
     };
@@ -1789,6 +1796,17 @@ function markCardPaid(accountKey, cycleKey) {
   renderAll();
   scheduleAndCheckCardAlerts();
   showToast(`Marked ${cfg.nickname || accountKey} paid for this cycle ✓`);
+}
+
+function unmarkCardPaid(accountKey) {
+  const { key, cfg } = findCardConfig(accountKey);
+  const next = { ...cfg };
+  delete next.markedPaidCycle;
+  state.creditCards[key] = next;
+  saveState();
+  renderAll();
+  scheduleAndCheckCardAlerts();
+  showToast(`Reopened bill for ${cfg.nickname || accountKey}`);
 }
 
 function openCardModal(accountKey = '') {
@@ -2003,8 +2021,12 @@ function renderWallets(a) {
         <div class="cc-row-foot">
           <span>${footLeft}</span>
           <div style="display:flex;gap:5px;align-items:center;">
-            ${ccViewMode === 'cycle' && ccPeriodOffset === 0 && c.hasGeneratedUnpaidBill ? `<button class="cc-edit-btn" style="color:var(--green);" onclick="event.stopPropagation(); markCardPaid('${escapeJs(c.account)}','${escapeJs(c.cycleKey)}')">✓ Paid</button>` : ''}
-            <button class="cc-edit-btn" onclick="event.stopPropagation(); openCardModal('${escapeJs(c.account)}')">⚙️ ${c.hasNickname || c.dueDay || c.milestoneTarget ? 'Edit' : 'Setup'}</button>
+            ${c.markedPaidThisCycle
+              ? `<button class="cc-edit-btn" type="button" style="color:var(--muted);" onclick="event.stopPropagation(); unmarkCardPaid('${escapeJs(c.account)}')">↩ Undo Paid</button>`
+              : (c.hasGeneratedUnpaidBill || (ccViewMode === 'cycle' && ccPeriodOffset === 0 && !c.paidThisPeriod && c.billedSpend > 0))
+                ? `<button class="cc-edit-btn" type="button" style="color:var(--green);" onclick="event.stopPropagation(); markCardPaid('${escapeJs(c.account)}','${escapeJs(c.cycleKey)}')">✓ Paid</button>`
+                : ''}
+            <button class="cc-edit-btn" type="button" onclick="event.stopPropagation(); openCardModal('${escapeJs(c.account)}')">⚙️ ${c.hasNickname || c.dueDay || c.milestoneTarget ? 'Edit' : 'Setup'}</button>
           </div>
         </div>
       </div>

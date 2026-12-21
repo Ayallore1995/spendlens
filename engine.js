@@ -1038,7 +1038,7 @@ const SpendEngine = (() => {
     if (!hasTxVerb) return null;
 
     // 4. Extract amount directly next to a transaction verb (avoids grabbing Available Limit / Balance!)
-    const NUM = '([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)';
+    const NUM = '([0-9]{1,3}(?:,[0-9]{2,3})+(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)';
     const CUR = '(?:INR|Rs\\.?|₹)';
     const verbAmountPatterns = [
       new RegExp(`(?:debited|spent|paid|deducted|credited|received|withdrawn|refund(?:ed)?|transaction|txn|purchase|payment)\\s+(?:by|for|of|with)?\\s*${CUR}\\s*${NUM}`, 'i'),
@@ -2349,7 +2349,7 @@ const SpendEngine = (() => {
     }
     if (!dueDt) return null;
 
-    const NUM = '([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)';
+    const NUM = '([0-9]{1,3}(?:,[0-9]{2,3})+(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)';
     const CUR = '(?:INR|Rs\\.?|₹)';
     const totalDueMatch = fullText.match(new RegExp(`(?:total\\s+amount\\s+due|total\\s+due|amount\\s+due|bill\\s+amount)\\s*[:\\-]?\\s*${CUR}?\\s*${NUM}`, 'i'));
     const totalDue = totalDueMatch ? parseAmount(totalDueMatch[1]) : 0;
