@@ -593,6 +593,21 @@ function showToast(msg) {
   showToast._t = setTimeout(() => el.classList.remove('show'), 3200);
 }
 
+function getScrollTopPos() {
+  if (document.body.classList.contains('mobile-view')) {
+    return document.querySelector('.app-shell')?.scrollTop || 0;
+  }
+  return window.scrollY || 0;
+}
+
+function setScrollTopPos(y) {
+  if (document.body.classList.contains('mobile-view')) {
+    const sc = document.querySelector('.app-shell');
+    if (sc) { sc.scrollTop = y; return; }
+  }
+  window.scrollTo({ top: y, behavior: 'instant' });
+}
+
 function captureNavSnapshot() {
   return {
     tab: activeTab,
@@ -603,7 +618,7 @@ function captureNavSnapshot() {
     kind: document.getElementById('kindFilter')?.value || 'ALL',
     category: document.getElementById('categoryFilter')?.value || 'ALL',
     bank: document.getElementById('bankFilter')?.value || 'ALL',
-    scrollY: window.scrollY || 0
+    scrollY: getScrollTopPos()
   };
 }
 
@@ -651,7 +666,7 @@ function goBack(fromPopstate = false) {
 
   switchTab(snap.tab, { skipHistory: true });
   renderAll();
-  setTimeout(() => window.scrollTo({ top: snap.scrollY || 0, behavior: 'instant' }), 0);
+  setTimeout(() => setScrollTopPos(snap.scrollY || 0), 0);
 }
 
 function switchTab(tabName, opts = {}) {
@@ -666,7 +681,7 @@ function switchTab(tabName, opts = {}) {
   });
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === `tab-${tabName}`));
   renderActiveTabIfDirty();
-  window.scrollTo({ top: 0, behavior: 'instant' });
+  setScrollTopPos(0);
 }
 
 function stepMonth(delta) {
