@@ -1663,8 +1663,15 @@ const SpendEngine = (() => {
       }
     }
 
-    // Pass 3.5: Heal legacy truncated 3-digit Swiggy receipts, silence orphan GyFTR emails, and pair GyFTR top-ups to exact wallets!
+    // Pass 3.5: Heal legacy truncated 3-digit Swiggy & bank-email entries, silence orphan GyFTR emails, and pair GyFTR top-ups to exact wallets!
     const activeSwiggyReal = list.filter(t => !t.duplicateOf && t.amount >= 1000 && (/SWIGGY/i.test(t.place) || t.walletId === 'swiggy_money'));
+    const activeBigByDate = new Map();
+    for (const t of list) {
+      if (t.duplicateOf || t.amount < 1000) continue;
+      const k = `${t.date}|${t.drcr}`;
+      if (!activeBigByDate.has(k)) activeBigByDate.set(k, []);
+      activeBigByDate.get(k).push(t);
+    }
     for (const tx of list) {
       if (tx.duplicateOf) continue;
       // A) Orphan GyFTR voucher delivery emails never represent a separate bank debit (also eliminates legacy ₹50,000 T&C matches!)
@@ -1700,6 +1707,23 @@ const SpendEngine = (() => {
         tx.walletId = null;
         tx.kindReason = 'Order confirmation metadata (matched to card/Amazon Pay charge)';
         continue;
+      }
+      // B0) Heal legacy pre-v70 3-digit truncated bank email entries (e.g. DCB 1500 -> 150, 12345 -> 123)
+      if (tx.source === 'gmail' && !tx.isSwiggyReceipt && !tx.manualOverride &&
+          tx.amount >= 100 && tx.amount <= 999 && Math.floor(tx.amount) === tx.amount) {
+        const prefix = String(Math.floor(tx.amount));
+        const bigCands = activeBigByDate.get(`${tx.date}|${tx.drcr}`) || [];
+        const fullMatch = bigCands.find(c =>
+          c.id !== tx.id && !c.duplicateOf &&
+          String(Math.floor(c.amount)).startsWith(prefix) &&
+          (c.bank === tx.bank || sameAcctTail(c.account, tx.account)) &&
+          (c.time === tx.time || (tx.note && c.note && tx.note === c.note) || (tx.merchantKey && c.merchantKey === tx.merchantKey))
+        );
+        if (fullMatch) {
+          tx.duplicateOf = fullMatch.id;
+          tx.flags.push('Replaced by full amount (pre-v70 fix)');
+          continue;
+        }
       }
       // B) Heal legacy 3-digit truncated Swiggy receipts (e.g. 1279 -> 127, 1807 -> 180, 1260 -> 126)
       if (tx.isSwiggyReceipt && tx.amount >= 100 && tx.amount <= 999) {
@@ -2300,8 +2324,10 @@ const SpendEngine = (() => {
     const fromLower = from.toLowerCase();
 
     if (/(mailers\.|offers\.|marketing\.|promo)/i.test(fromLower)) return null;
-    if (!/(statement|payment due|total amount due|minimum amount due|bill is ready|monthly bill)/i.test(lower)) return null;
-    if (!/(due date|payment due|total amount due|minimum amount due)/i.test(lower)) return null;
+    const isBillGenNotice = /(e-?statement|statement\s+(?:is\s+ready|has\s+been\s+generated|generated)|bill\s+(?:is\s+ready|is\s+generated|has\s+been\s+generated|generated)|monthly\s+bill)/i.test(lower);
+    const hasDueCue = /(due date|payment due|total amount due|minimum amount due)/i.test(lower);
+    if (!isBillGenNotice && !/(statement|payment due|total amount due|minimum amount due)/i.test(lower)) return null;
+    if (!hasDueCue && !isBillGenNotice) return null;
 
     // Identify Bank
     let bank = '';
@@ -2315,10 +2341,10 @@ const SpendEngine = (() => {
     else if (/dcb/i.test(fromLower) || /dcb bank/i.test(lower)) bank = 'DCB';
     if (!bank) return null;
 
-    // Extract Card last 4 digits
+    // Extract Card last 4 digits (or fall back to bank credit for PDF-only e-statements without digits in body)
     const cardMatch = fullText.match(/(?:card|ending(?:\s+in|\s+with)?|xx+|x{2,}|\*{2,})\s*(?:no\.?\s*)?(?:xx+|x+|\*)?(\d{4})/i);
-    if (!cardMatch) return null;
-    const account = `${bank} credit ${cardMatch[1]}`;
+    if (!cardMatch && !isBillGenNotice) return null;
+    const account = cardMatch ? `${bank} credit ${cardMatch[1]}` : `${bank} credit`;
 
     // Parse helper for dates like "02 Jan 2027", "02-Jan-2027", "02/01/2027", "28 Dec, 2026"
     const parseIndianDate = (str) => {
@@ -2347,7 +2373,7 @@ const SpendEngine = (() => {
       const d = new Date(date);
       if (!isNaN(d.getTime())) stmtDt = d;
     }
-    if (!dueDt) return null;
+    if (!dueDt && !isBillGenNotice) return null;
 
     const NUM = '([0-9]{1,3}(?:,[0-9]{2,3})+(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)';
     const CUR = '(?:INR|Rs\\.?|₹)';
@@ -2356,9 +2382,9 @@ const SpendEngine = (() => {
 
     return {
       account,
-      dueDay: dueDt.getDate(),
+      dueDay: dueDt ? dueDt.getDate() : null,
       stmtDay: stmtDt ? stmtDt.getDate() : null,
-      lastDueDate: `${dueDt.getFullYear()}-${String(dueDt.getMonth() + 1).padStart(2, '0')}-${String(dueDt.getDate()).padStart(2, '0')}`,
+      lastDueDate: dueDt ? `${dueDt.getFullYear()}-${String(dueDt.getMonth() + 1).padStart(2, '0')}-${String(dueDt.getDate()).padStart(2, '0')}` : '',
       lastStatementDue: totalDue,
       emailDate: date || new Date().toISOString()
     };

@@ -17,7 +17,7 @@ function buildQuery(daysBack, afterDate, beforeDate) {
     '   -from:(mailers OR offers OR marketing OR promo)',
     '   -subject:(OTP OR "One Time Password" OR "Statement" OR "e-Statement" OR "Offer" OR "shipped" OR "delivered" OR "arriving" OR "sale" OR "deals" OR "Loan" OR "Credit Limit"))',
     '  OR',
-    '  (from:(bank.in OR sbicard OR bobcard OR bobfinancial OR hdfcbank OR icicibank OR axisbank OR hsbc) ("Due Date" OR "Total Amount Due") (Statement OR Bill) -from:(mailers OR offers OR marketing))',
+    '  (from:(bank.in OR sbicard OR bobcard OR bobfinancial OR hdfcbank OR icicibank OR axisbank OR hsbc) ("Due Date" OR "Total Amount Due" OR "e-statement" OR "eStatement" OR "statement is ready" OR "bill is generated" OR "bill has been generated") (Statement OR eStatement OR "e-statement" OR Bill) -from:(mailers OR offers OR marketing))',
     '  OR',
     '  (from:(gyftr.com OR woohoo.in) (voucher OR "gift card" OR "e-gift" OR Swiggy OR Amazon OR Zomato OR Uber))',
     '  OR',
@@ -180,7 +180,8 @@ function fetchEmailsPage({ daysBack = 14, afterDate = '', beforeDate = '', pageT
     const date = hdrs.date ? new Date(hdrs.date).toISOString() : new Date(Number(full.internalDate)).toISOString();
     const isRichReceipt = /(swiggy\.in|instamart\.in|zomato\.com|bigbasket\.com|blinkit\.com|zepto|amazon\.in|meesho\.com|flipkart\.com|myntra\.com|nykaa\.com)/i.test(from);
     const body = (extractBody(full.payload) || full.snippet || '').slice(0, isRichReceipt ? 8000 : 2500);
-    if (isRichReceipt || /(?:INR|Rs\.?|₹)\s*[0-9]/i.test(subject + ' ' + body)) {
+    const isStatementNotice = /(e-?statement|statement\s+(?:is\s+ready|has\s+been\s+generated|generated)|bill\s+(?:is\s+ready|is\s+generated|has\s+been\s+generated|generated)|due\s+date|total\s+amount\s+due)/i.test(subject + ' ' + body);
+    if (isRichReceipt || isStatementNotice || /(?:INR|Rs\.?|₹)\s*[0-9]/i.test(subject + ' ' + body)) {
       items.push({ subject, from, date, body });
     }
     Utilities.sleep(100);

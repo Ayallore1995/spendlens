@@ -1748,9 +1748,9 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
         ? (todayDay >= cfg.stmtDay && todayDay <= cfg.dueDay)
         : (todayDay >= cfg.stmtDay || todayDay <= cfg.dueDay);
     }
-    const hasRecentStmtEmail = (cfg.lastStatementDue || 0) > 0 && (
-      !cfg.lastStmtEmailDate ||
-      ((Date.now() - Date.parse(cfg.lastStmtEmailDate)) / 86400000) <= 32
+    const hasRecentStmtEmail = !!(
+      (cfg.lastStmtEmailDate && ((Date.now() - Date.parse(cfg.lastStmtEmailDate)) / 86400000) <= 32) ||
+      ((cfg.lastStatementDue || 0) > 0 && !cfg.lastStmtEmailDate)
     );
     const statementGenerated = hasRecentStmtEmail || inPostStmtWindow;
     const cycleKey = cycleRange ? cycleRange.from : new Date().toISOString().slice(0, 7);
