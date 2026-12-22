@@ -2387,9 +2387,9 @@ const SpendEngine = (() => {
     else if (/dcb/i.test(fromLower) || /dcb bank/i.test(lower)) bank = 'DCB';
     if (!bank) return null;
 
-    // Extract Card last 4 digits (handles 4514********0533, XXXX 0533) or 2-digit Axis mask (XX53)
-    const cardMatch4 = fullText.match(/(?:card|bobcard|ending(?:\s+in|\s+with)?|xx+|x{2,}|\*{2,})\s*(?:no\.?\s*)?(?:\d{4,6})?(?:xx+|x+|\*+|\s)*(\d{4})\b/i);
-    const cardMatch2 = !cardMatch4 ? fullText.match(/(?:xx+|x{2,}|\*{2,})\s*(\d{2})\b/i) : null;
+    // Extract Card last 4 digits (handles 4514********0533, XXXX 0533) or 2-digit Axis mask (XX53) — strictly linear regex (no catastrophic backtracking!)
+    const cardMatch4 = fullText.match(/(?:card|bobcard|ending(?:\s+in|\s+with)?|[xX*]{2,})\s*(?:no\.?\s*)?(?:\d{4,6})?[xX*\s]{0,30}(\d{4})\b/i);
+    const cardMatch2 = !cardMatch4 ? fullText.match(/[xX*]{2,}\s{0,6}(\d{2})\b/) : null;
     if (!cardMatch4 && !cardMatch2 && !isBillGenNotice) return null;
     const account = cardMatch4
       ? `${bank} credit ${cardMatch4[1]}`

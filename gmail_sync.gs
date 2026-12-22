@@ -284,7 +284,7 @@ function checkCreditCardBillsForCalendar() {
     }
     // If it's a credit card confirmation (not the debit card PayZapp alert), record the credit card's last 4 (or 2) digits
     if (!/debit card/i.test(body)) {
-      const cardM = body.match(/(?:card|bobcard|ending(?:\s+in|\s+with)?|xx+|x{2,}|\*{2,})\s*(?:no\.?\s*)?(?:\d{4,6})?(?:xx+|x+|\*+|\s)*(\d{4})\b/i)
+      const cardM = body.match(/(?:card|bobcard|ending(?:\s+in|\s+with)?|[xX*]{2,})\s*(?:no\.?\s*)?(?:\d{4,6})?[xX*\s]{0,30}(\d{4})\b/i)
         || body.match(/(?:xx+|x{2,}|\*{2,})\s*(\d{2})\b/i);
       if (cardM) paidCards.add(cardM[1]);
     }
@@ -308,7 +308,7 @@ function checkCreditCardBillsForCalendar() {
     if (!full) continue;
     const hdrs = Object.fromEntries((full.payload.headers || []).map(h => [h.name.toLowerCase(), h.value]));
     const text = `${hdrs.subject || ''}\n${extractBody(full.payload) || full.snippet || ''}`;
-    const cardM = text.match(/(?:card|bobcard|ending(?:\s+in|\s+with)?|xx+|x{2,}|\*{2,})\s*(?:no\.?\s*)?(?:\d{4,6})?(?:xx+|x+|\*+|\s)*(\d{4})\b/i)
+    const cardM = text.match(/(?:card|bobcard|ending(?:\s+in|\s+with)?|[xX*]{2,})\s*(?:no\.?\s*)?(?:\d{4,6})?[xX*\s]{0,30}(\d{4})\b/i)
       || text.match(/(?:xx+|x{2,}|\*{2,})\s*(\d{2})\b/i);
     const dueM = text.match(new RegExp(`(?:payment\\s+due\\s+date|due\\s+date|pay\\s+by|due\\s+on)\\s*[:\\-]?\\s*${DATE_PAT}`, 'i'));
     if (!cardM || !dueM) continue;

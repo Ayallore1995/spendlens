@@ -121,6 +121,19 @@ describe('SpendEngine — Credit Card Statement Parsing', () => {
     assert.equal(stmt2.lastStatementDue, 18450);
   });
 
+  it('does not hang on long ASCII divider lines (no catastrophic regex backtracking)', () => {
+    const t0 = performance.now();
+    const res1 = SpendEngine.parseCreditCardStatement({
+      subject: 'Your Axis Bank Credit Card Statement',
+      from: 'cc.statements@axisbank.com',
+      date: '2026-12-15T08:00:00Z',
+      body: 'Your statement for card ' + '*'.repeat(100) + ' no digits here ' + 'x'.repeat(100) + ' Due Date: 04 Jan 2027'
+    });
+    const elapsed = performance.now() - t0;
+    assert.equal(res1, null);
+    assert.ok(elapsed < 50, `parseCreditCardStatement took too long: ${elapsed.toFixed(1)}ms`);
+  });
+
   it('parses HSBC PDF-only e-statement / bill-generated notice without due date or amount', () => {
     const stmt = SpendEngine.parseCreditCardStatement({
       subject: 'Your HSBC Credit Card e-statement is ready',
