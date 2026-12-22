@@ -1888,6 +1888,22 @@ function unmarkCardPaid(accountKey, cycleKey = '') {
   showToast(`Marked ${cfg.nickname || accountKey} Not Paid`);
 }
 
+function hideCardFromSection(accountKey) {
+  const last4 = String(accountKey || '').match(/(\d{4,5})\s*$/)?.[1] || String(accountKey || '');
+  if (!last4) return;
+  if (!confirm(`Hide card •••• ${last4} from Credit Cards?\n\nIts transactions will stay safe in Spends.`)) return;
+  if (!Array.isArray(state.hiddenCards)) state.hiddenCards = [];
+  if (!state.hiddenCards.includes(last4)) state.hiddenCards.push(last4);
+  for (const k of Object.keys(state.creditCards || {})) {
+    if (k === accountKey || (k.match(/(\d{4,5})\s*$/)?.[1] || '') === last4) {
+      delete state.creditCards[k];
+    }
+  }
+  renderAll();
+  setTimeout(() => saveState(), 0);
+  showToast(`Hidden •••• ${last4} from Cards ✓`);
+}
+
 function openCardModal(accountKey = '') {
   editingCardKey = accountKey || null;
   const { cfg } = accountKey ? findCardConfig(accountKey) : { cfg: {} };
@@ -2106,6 +2122,7 @@ function renderWallets(a) {
               ? `<button class="cc-edit-btn" type="button" title="Tap to mark Not Paid" style="color:var(--green);border-color:rgba(16,185,129,.45);background:rgba(16,185,129,.12);" onclick="event.stopPropagation(); unmarkCardPaid('${escapeJs(c.account)}','${escapeJs(c.cycleKey)}')">✓ Paid</button>`
               : `<button class="cc-edit-btn" type="button" title="Tap to mark Paid & clear Calendar" style="color:var(--amber);border-color:rgba(251,191,36,.45);" onclick="event.stopPropagation(); markCardPaid('${escapeJs(c.account)}','${escapeJs(c.cycleKey)}')">☐ Not Paid</button>`}
             <button class="cc-edit-btn" type="button" onclick="event.stopPropagation(); openCardModal('${escapeJs(c.account)}')">⚙️ ${c.hasNickname || c.dueDay || c.milestoneTarget ? 'Edit' : 'Setup'}</button>
+            <button class="cc-edit-btn" type="button" title="Hide this card from Cards section" style="color:var(--muted);" onclick="event.stopPropagation(); hideCardFromSection('${escapeJs(c.account)}')">🙈</button>
           </div>
         </div>
       </div>
@@ -3552,6 +3569,7 @@ const CARD_PRESETS = {
   millennia: { name: 'Millennia', targets: [100000], period: 'annual_card', subTarget: 100000, subPeriod: 'quarterly' },
   sbi_cashback: { name: 'SBI Cashback', targets: [200000], period: 'annual_card', subTarget: 100000, subPeriod: 'monthly' },
   hsbc_live_plus: { name: 'HSBC Live+', targets: [200000], period: 'annual_card', subTarget: 12000, subPeriod: 'monthly' },
+  hsbc_travel_one: { name: 'HSBC TravelOne', targets: [800000, 1200000], period: 'annual_card', subTarget: 0, subPeriod: 'quarterly' },
   axis_atlas: { name: 'Axis Atlas', targets: [300000, 750000, 1500000], period: 'annual_card', subTarget: 0, subPeriod: 'quarterly' },
   axis_airtel: { name: 'Axis Airtel', targets: [200000], period: 'annual_card', subTarget: 0, subPeriod: 'quarterly' },
   amex_plat_travel: { name: 'AmEx Platinum Travel', targets: [190000, 400000], period: 'annual_card', subTarget: 0, subPeriod: 'quarterly' },

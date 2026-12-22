@@ -123,8 +123,11 @@ describe('CC Paid/Not Paid & Gmail Apps Script Contract', () => {
     assert.match(swJs, /return cached \|\| networkFetch/);
   });
 
-  it('card section guardrail: excludes debit/savings/wallet/upi/fastag cards from computeCreditCardSummaries', () => {
+  it('card section guardrail: excludes debit/savings/wallet/upi/fastag cards, has HSBC TravelOne preset, and 1-tap Hide', () => {
     assert.match(appJs, /const NON_CC_RE = \/debit\|fastag\|wallet\|swiggy\|upi\|savings\|current\|atm\/i/);
     assert.match(appJs, /if \(NON_CC_RE\.test\(k\)\) continue;/);
+    assert.match(appJs, /hsbc_travel_one:\s*\{[^}]*800000,\s*1200000/);
+    assert.match(html, /value="hsbc_travel_one"/);
+    assert.match(appJs, /function\s+hideCardFromSection\s*\(/);
   });
 });

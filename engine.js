@@ -1088,10 +1088,10 @@ const SpendEngine = (() => {
     // 7. Extract account/card last 4 digits (NOTE: use /\bdebit\s+card\b/ so "debited" never mislabels a credit card as debit!)
     const acctMatch = fullText.match(/(?:a\/c|account|card|ending(?:\s+in|\s+with)?|xx+|x{2,}|\*\*)\s*(?:no\.?\s*)?(?:xx+|x+|\*)?(\d{4})/i);
     const last4 = acctMatch ? acctMatch[1] : '';
-    const isDebitCard = /\bdebit\s+card\b/i.test(lower);
+    const isDebitCard = /\b(?:debit\s+card|atm\s+card|debit-?cum-?atm|dc\s+ending|a\/c\s+debited|savings\s+(?:a\/c|account))\b/i.test(lower);
     const isCreditCard = !isDebitCard && (
-      /\b(?:credit\s+card|card\s+ending|card\s+no\.?\s*(?:xx|\*)|card\s+(?:xx|\*\*|\d{4}))\b/i.test(lower) ||
-      /\b(?:amazon\s+pay\s+icici|sapphiro|coral|rubyx|emeralde|regalia|millennia|infinia|diners|bobcard|sbi\s+card|hsbc\s+live)\b/i.test(lower)
+      /\bcredit\s+card\b/i.test(lower) ||
+      /\b(?:amazon\s+pay\s+icici|sapphiro|coral|rubyx|emeralde|regalia|millennia|infinia|diners|bobcard|sbi\s+card|hsbc\s+live|travelone)\b/i.test(lower)
     );
     const account = walletId
       ? bank
