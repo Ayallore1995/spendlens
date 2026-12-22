@@ -2575,10 +2575,11 @@ function handleFiles(files) {
 
 function mergeRawTransactions(incoming) {
   const existingIds = new Set(state.rawTransactions.map(t => t.id));
+  const deletedIds = new Set(state.deletedTxIds || []);
   let added = 0;
   let skipped = 0;
   for (const tx of incoming) {
-    if (!existingIds.has(tx.id)) {
+    if (!existingIds.has(tx.id) && !deletedIds.has(tx.id)) {
       state.rawTransactions.push(tx);
       existingIds.add(tx.id);
       added++;
@@ -2587,6 +2588,24 @@ function mergeRawTransactions(incoming) {
     }
   }
   return { added, skipped };
+}
+
+function deleteEditingTransaction() {
+  if (!editingTxId) return;
+  const tx = state.transactions.find(t => t.id === editingTxId) || state.rawTransactions.find(t => t.id === editingTxId);
+  const label = tx ? `${tx.place || 'Transaction'} (${SpendEngine.fmtINR(tx.amount || 0)})` : 'this transaction';
+  if (!confirm(`Remove ${label}?\n\nIt won't come back on future Gmail syncs.`)) return;
+
+  state.rawTransactions = state.rawTransactions.filter(t => t.id !== editingTxId);
+  if (!Array.isArray(state.deletedTxIds)) state.deletedTxIds = [];
+  if (!state.deletedTxIds.includes(editingTxId)) state.deletedTxIds.push(editingTxId);
+  editingTxId = null;
+
+  document.getElementById('editModal').classList.remove('open');
+  recomputeAll();
+  saveState();
+  renderAll();
+  showToast(`Removed ${label} ✓`);
 }
 
 // =========================================================================

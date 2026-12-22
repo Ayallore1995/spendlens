@@ -46,7 +46,7 @@ describe('UI DOM & Inline Handler Contract', () => {
     const coreIds = [
       'kpiGrid', 'dueBannerBox', 'homeWidgetsRow', 'homeCcStrip',
       'creditCardsGrid', 'walletGrid', 'bottomNav', 'toast',
-      'syncGmailBtn', 'monthFilter', 'periodLabel', 'cardModalTitle'
+      'syncGmailBtn', 'monthFilter', 'periodLabel', 'cardModalTitle', 'editDeleteBtn'
     ];
     for (const id of coreIds) {
       assert.match(html, new RegExp(`id="${id}"`), `Missing DOM element #${id} in index.html`);
