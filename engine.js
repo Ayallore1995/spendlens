@@ -1643,16 +1643,36 @@ const SpendEngine = (() => {
             break outer;
           }
 
-          // 3c. Same-minute exact duplicate in same source (e.g. Axio logging duplicate bank SMS at exact same minute)
-          if (prev.source === tx.source && prev.date === tx.date && prev.time === tx.time &&
-              prev.merchantKey === tx.merchantKey && prev.account === tx.account && !tx.manualOverride) {
+          // 3c. Same-source duplicate (duplicate bank alert emails or duplicate SMS within 15 min on same card/account)
+          const toMins = (tm) => {
+            const p = String(tm || '').split(':');
+            return p.length >= 2 ? (parseInt(p[0], 10) || 0) * 60 + (parseInt(p[1], 10) || 0) : -1;
+          };
+          const m1 = toMins(prev.time);
+          const m2 = toMins(tx.time);
+          const minDiff = (m1 >= 0 && m2 >= 0) ? Math.abs(m1 - m2) : 999;
+          const sameCardOrAcct = prev.account === tx.account || sameAcctTail(prev.account, tx.account);
+          const sameMerchOrGeneric = prev.merchantKey === tx.merchantKey || prev._wasGenericAlert || tx._wasGenericAlert || (prev.note && tx.note && prev.note === tx.note);
+          const isSameSourceDup = prev.source === tx.source && prev.date === tx.date && !tx.manualOverride && (
+            (sameCardOrAcct && minDiff <= 15 && (minDiff <= 2 || sameMerchOrGeneric)) ||
+            (prev.bank === tx.bank && prev.time === tx.time && sameMerchOrGeneric)
+          );
+          if (isSameSourceDup) {
             dupMatch = prev;
             tx.duplicateOf = prev.id;
-            // If user categorized one of the duplicate Axio rows more specifically (e.g. GROCERIES on GyFTR), preserve it!
+            // Preserve richer merchant name / account label / category if the duplicate had better metadata
+            if (prev._wasGenericAlert && !tx._wasGenericAlert && tx.place) {
+              prev.place = tx.place;
+              prev.merchantKey = tx.merchantKey;
+              prev._wasGenericAlert = false;
+            }
+            if (!/\bcredit\b/i.test(prev.account || '') && /\bcredit\b/i.test(tx.account || '')) {
+              prev.account = tx.account;
+            }
             if (tx.axioCategory && (!prev.axioCategory || /^(SHOPPING|UNKNOWN)$/i.test(prev.axioCategory)) && !/^(SHOPPING|UNKNOWN)$/i.test(tx.axioCategory)) {
               prev.axioCategory = tx.axioCategory;
             }
-            if (!prev.flags.includes('Deduped duplicate SMS')) prev.flags.push('Deduped duplicate SMS');
+            if (!prev.flags.includes('Deduped duplicate alert')) prev.flags.push('Deduped duplicate alert');
             break outer;
           }
         }

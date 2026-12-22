@@ -133,6 +133,24 @@ describe('SpendEngine — Deduplication & Legacy Healing', () => {
     assert.equal(active.length, 1);
     assert.equal(active[0].amount, 642);
   });
+
+  it('deduplicates duplicate ICICI credit card alerts for the same ₹2,000 transaction within a few minutes', () => {
+    const icici1 = {
+      id: 'gm_ic1', source: 'gmail', sources: ['gmail'], date: '2026-12-20', time: '16:10',
+      place: 'ICICI CARD SPEND', merchantKey: 'ICICI CARD SPEND', amount: 2000, drcr: 'DR',
+      account: 'ICICI 4001', bank: 'ICICI', note: 'Transaction Alert', flags: [], duplicateOf: null
+    };
+    const icici2 = {
+      id: 'gm_ic2', source: 'gmail', sources: ['gmail'], date: '2026-12-20', time: '16:12',
+      place: 'AMAZON PAY', merchantKey: 'AMAZON PAY', amount: 2000, drcr: 'DR',
+      account: 'ICICI credit 4001', bank: 'ICICI', note: 'ICICI Credit Card Alert', flags: [], duplicateOf: null
+    };
+    const res = SpendEngine.classifyAll([icici1, icici2], SpendEngine.DEFAULT_RULES);
+    const active = res.filter(t => !t.duplicateOf);
+    assert.equal(active.length, 1);
+    assert.equal(active[0].amount, 2000);
+    assert.match(active[0].account, /ICICI credit 4001/i);
+  });
 });
 
 describe('SpendEngine — Axio CSV & Analytics / Wallet Ledger', () => {
