@@ -1681,17 +1681,30 @@ function filterByCard(last4OrAcct, fromDate = '', toDate = '') {
 
 function computeCreditCardSummaries(scopedTx, offset = 0) {
   const hiddenSet = new Set(state.hiddenCards || []);
+  const NON_CC_RE = /debit|fastag|wallet|swiggy|upi|savings|current|atm/i;
+  const debitOnlyLast4 = new Set();
+  const realCreditLast4 = new Set();
+  for (const t of state.transactions || []) {
+    const acct = String(t.account || '');
+    const l4 = acct.match(/(\d{4,5})\s*$/)?.[1];
+    if (!l4) continue;
+    if (isRealCreditCardAccount(acct)) realCreditLast4.add(l4);
+    else if (NON_CC_RE.test(acct)) debitOnlyLast4.add(l4);
+  }
   const byLast4 = new Map();
   // Auto-discover only genuine credit cards with 4- or 5-digit suffixes
-  for (const t of state.transactions) {
+  for (const t of state.transactions || []) {
     if (!isRealCreditCardAccount(t.account)) continue;
     const last4 = t.account.match(/(\d{4,5})\s*$/)?.[1];
     if (!last4 || hiddenSet.has(last4)) continue;
     if (!byLast4.has(last4)) byLast4.set(last4, t.account);
   }
   for (const k of Object.keys(state.creditCards || {})) {
+    if (NON_CC_RE.test(k)) continue;
     const last4 = k.match(/(\d{4,5})\s*$/)?.[1] || k;
     if (hiddenSet.has(last4)) continue;
+    // Skip if this last4 only ever appeared as a debit/savings account and isn't explicitly a credit card
+    if (debitOnlyLast4.has(last4) && !realCreditLast4.has(last4) && !/credit/i.test(k)) continue;
     if (!byLast4.has(last4)) byLast4.set(last4, k);
   }
 

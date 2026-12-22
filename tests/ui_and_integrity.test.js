@@ -122,4 +122,9 @@ describe('CC Paid/Not Paid & Gmail Apps Script Contract', () => {
     assert.doesNotMatch(appJs, /\brecomputeAll\s*\(/);
     assert.match(swJs, /return cached \|\| networkFetch/);
   });
+
+  it('card section guardrail: excludes debit/savings/wallet/upi/fastag cards from computeCreditCardSummaries', () => {
+    assert.match(appJs, /const NON_CC_RE = \/debit\|fastag\|wallet\|swiggy\|upi\|savings\|current\|atm\/i/);
+    assert.match(appJs, /if \(NON_CC_RE\.test\(k\)\) continue;/);
+  });
 });
