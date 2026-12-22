@@ -1,4 +1,4 @@
-const CACHE_NAME = 'spendlens-v83';
+const CACHE_NAME = 'spendlens-v84';
 const ASSETS = [
   './',
   './index.html',
@@ -29,12 +29,17 @@ self.addEventListener('fetch', (event) => {
   // Always let Google Apps Script live sync go straight to network
   if (url.origin !== self.location.origin) return;
   event.respondWith(
-    fetch(event.request, { cache: 'no-store' })
-      .then((resp) => {
-        const clone = resp.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-        return resp;
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.match(event.request).then((cached) => {
+        const networkFetch = fetch(event.request)
+          .then((resp) => {
+            if (resp && resp.ok) cache.put(event.request, resp.clone());
+            return resp;
+          })
+          .catch(() => cached);
+        // Instant open from cache while updating in the background
+        return cached || networkFetch;
       })
-      .catch(() => caches.match(event.request))
+    )
   );
 });

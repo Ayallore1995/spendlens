@@ -115,9 +115,11 @@ describe('CC Paid/Not Paid & Gmail Apps Script Contract', () => {
     assert.deepEqual(forbidden, [], `Personal data files found in repo root: ${forbidden.join(', ')}`);
   });
 
-  it('performance guardrail: saveState uses async IndexedDB only, deletedTxIds persisted, and auto-sync has cooldown', () => {
+  it('performance guardrail: saveState uses async IndexedDB only, deletedTxIds persisted, sw.js is stale-while-revalidate, and no recomputeAll()', () => {
     assert.match(appJs, /deletedTxIds:\s*state\.deletedTxIds/);
     assert.match(appJs, /TWO_HOURS_MS/);
     assert.doesNotMatch(appJs, /localStorage\.setItem\(STORAGE_KEY/);
+    assert.doesNotMatch(appJs, /\brecomputeAll\s*\(/);
+    assert.match(swJs, /return cached \|\| networkFetch/);
   });
 });

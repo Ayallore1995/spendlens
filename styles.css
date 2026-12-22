@@ -827,8 +827,8 @@ body.mobile-view .bottom-nav {
   bottom: auto;
   width: 100%;
   max-width: 100%;
-  background: var(--nav-bg);
-  backdrop-filter: blur(12px);
+  background: var(--surface);
+  backdrop-filter: none;
   border-top: 1px solid var(--border);
   padding: 6px 4px calc(10px + max(env(safe-area-inset-bottom, 0px), 18px));
   z-index: 40;

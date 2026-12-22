@@ -2534,8 +2534,7 @@ function saveManualSpend() {
 
   state.rawTransactions.push(tx);
   document.getElementById('addSpendModal').classList.remove('open');
-  recomputeAll();
-  renderAll();
+  reclassifyAndRender();
   setTimeout(() => saveState(), 0);
   showToast(`Added ${place} (${SpendEngine.fmtINR(amount)}) ✓`);
 }
@@ -2824,7 +2823,7 @@ function deleteEditingTransaction() {
       if (!state.rawTransactions.some(t => t.id === targetId)) {
         state.rawTransactions.push(rawBackup);
       }
-      recomputeAll();
+      reclassifyAndRender();
       renderAll();
       setTimeout(() => saveState(), 0);
       showToast(`Restored ${label} ✓`);
