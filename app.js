@@ -1755,7 +1755,8 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
     const statementGenerated = hasRecentStmtEmail || inPostStmtWindow;
     const cycleKey = cycleRange ? cycleRange.from : new Date().toISOString().slice(0, 7);
     const markedPaidThisCycle = cfg.markedPaidCycle === cycleKey;
-    const isPaid = paidAmount > 0 || markedPaidThisCycle;
+    const markedUnpaidThisCycle = cfg.markedUnpaidCycle === cycleKey;
+    const isPaid = markedPaidThisCycle || (!markedUnpaidThisCycle && paidAmount > 0);
     const hasGeneratedUnpaidBill = !!(cfg.dueDay && statementGenerated && !isPaid && billedSpend > 0);
 
     return {
@@ -1804,24 +1805,38 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
   });
 }
 
-function markCardPaid(accountKey, cycleKey) {
-  const { key, cfg } = findCardConfig(accountKey);
-  state.creditCards[key] = { ...cfg, markedPaidCycle: cycleKey };
-  saveState();
-  renderAll();
-  scheduleAndCheckCardAlerts();
-  showToast(`Marked ${cfg.nickname || accountKey} paid for this cycle ✓`);
+function syncCardPaidToCalendar(accountKey, action) {
+  const { url, token } = state.syncConfig || {};
+  const last4 = (accountKey || '').match(/(\d{4})\s*$/)?.[1];
+  if (!url || !token || !last4) return;
+  const sep = url.includes('?') ? '&' : '?';
+  const reqUrl = `${url}${sep}action=${encodeURIComponent(action)}&last4=${encodeURIComponent(last4)}&token=${encodeURIComponent(token)}`;
+  fetch(reqUrl, { method: 'GET' }).catch(() => {});
 }
 
-function unmarkCardPaid(accountKey) {
+function markCardPaid(accountKey, cycleKey) {
   const { key, cfg } = findCardConfig(accountKey);
-  const next = { ...cfg };
-  delete next.markedPaidCycle;
+  const next = { ...cfg, markedPaidCycle: cycleKey };
+  delete next.markedUnpaidCycle;
   state.creditCards[key] = next;
   saveState();
   renderAll();
   scheduleAndCheckCardAlerts();
-  showToast(`Reopened bill for ${cfg.nickname || accountKey}`);
+  syncCardPaidToCalendar(key, 'mark_paid');
+  showToast(`Marked ${cfg.nickname || accountKey} Paid ✓ (Calendar cleared)`);
+}
+
+function unmarkCardPaid(accountKey, cycleKey = '') {
+  const { key, cfg } = findCardConfig(accountKey);
+  const next = { ...cfg };
+  delete next.markedPaidCycle;
+  if (cycleKey) next.markedUnpaidCycle = cycleKey;
+  state.creditCards[key] = next;
+  saveState();
+  renderAll();
+  scheduleAndCheckCardAlerts();
+  syncCardPaidToCalendar(key, 'unmark_paid');
+  showToast(`Marked ${cfg.nickname || accountKey} Not Paid`);
 }
 
 function openCardModal(accountKey = '') {
@@ -2036,11 +2051,9 @@ function renderWallets(a) {
         <div class="cc-row-foot">
           <span>${footLeft}</span>
           <div style="display:flex;gap:5px;align-items:center;">
-            ${c.markedPaidThisCycle
-              ? `<button class="cc-edit-btn" type="button" style="color:var(--muted);" onclick="event.stopPropagation(); unmarkCardPaid('${escapeJs(c.account)}')">↩ Undo Paid</button>`
-              : (c.hasGeneratedUnpaidBill || (ccViewMode === 'cycle' && ccPeriodOffset === 0 && !c.paidThisPeriod && c.billedSpend > 0))
-                ? `<button class="cc-edit-btn" type="button" style="color:var(--green);" onclick="event.stopPropagation(); markCardPaid('${escapeJs(c.account)}','${escapeJs(c.cycleKey)}')">✓ Paid</button>`
-                : ''}
+            ${c.paidThisPeriod
+              ? `<button class="cc-edit-btn" type="button" title="Tap to mark Not Paid" style="color:var(--green);border-color:rgba(16,185,129,.45);background:rgba(16,185,129,.12);" onclick="event.stopPropagation(); unmarkCardPaid('${escapeJs(c.account)}','${escapeJs(c.cycleKey)}')">✓ Paid</button>`
+              : `<button class="cc-edit-btn" type="button" title="Tap to mark Paid & clear Calendar" style="color:var(--amber);border-color:rgba(251,191,36,.45);" onclick="event.stopPropagation(); markCardPaid('${escapeJs(c.account)}','${escapeJs(c.cycleKey)}')">☐ Not Paid</button>`}
             <button class="cc-edit-btn" type="button" onclick="event.stopPropagation(); openCardModal('${escapeJs(c.account)}')">⚙️ ${c.hasNickname || c.dueDay || c.milestoneTarget ? 'Edit' : 'Setup'}</button>
           </div>
         </div>

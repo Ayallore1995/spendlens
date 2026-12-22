@@ -189,12 +189,44 @@ function fetchEmailsPage({ daysBack = 14, afterDate = '', beforeDate = '', pageT
   return { items, nextPageToken: res.nextPageToken || '' };
 }
 
+function clearCalendarRemindersForCard(last4) {
+  if (!last4) return 0;
+  const cal = CalendarApp.getDefaultCalendar();
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 14);
+  const tag = `[SpendLens:CC:${last4}]`;
+  let removed = 0;
+  for (const ev of cal.getEvents(start, end)) {
+    if ((ev.getDescription() || '').includes(tag)) {
+      ev.deleteEvent();
+      removed++;
+    }
+  }
+  return removed;
+}
+
 function doGet(e) {
   try {
     const params = (e && e.parameter) || {};
     const token = params.token || '';
     if (!SYNC_TOKEN || token !== SYNC_TOKEN) {
       return ContentService.createTextOutput(JSON.stringify({ error: 'Unauthorized: invalid token' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    const action = (params.action || '').toLowerCase();
+    const last4 = String(params.last4 || '').replace(/\D/g, '').slice(-4);
+    if (action === 'mark_paid' && last4) {
+      const props = PropertiesService.getScriptProperties();
+      props.setProperty(`manual_paid_${last4}`, String(Date.now()));
+      const removed = clearCalendarRemindersForCard(last4);
+      return ContentService.createTextOutput(JSON.stringify({ ok: true, action: 'mark_paid', last4, removed }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    if (action === 'unmark_paid' && last4) {
+      const props = PropertiesService.getScriptProperties();
+      props.deleteProperty(`manual_paid_${last4}`);
+      return ContentService.createTextOutput(JSON.stringify({ ok: true, action: 'unmark_paid', last4 }))
         .setMimeType(ContentService.MimeType.JSON);
     }
     const daysBack = Math.min(Math.max(parseInt(params.days || '14', 10) || 14, 1), 1200);
@@ -237,18 +269,22 @@ function checkCreditCardBillsForCalendar() {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const props = PropertiesService.getScriptProperties();
 
-  // 1. Find CC bill payments in last 25 days (both bank CC receipt emails AND PayZapp "PZ*" debits by amount!)
+  // 1. Find CC bill payments in last 25 days (bank CC receipt emails, BoB/BOBCARD, CRED/BBPS & PayZapp debits!)
   const paidCards = new Set();
   const paidAmounts = new Set();
-  const payQ = 'from:(bank.in OR sbicard OR bobcard OR hdfcbank OR icicibank OR axisbank OR hsbc) ("credit card bill payment" OR "payment received" OR "thank you for your payment" OR "PayZapp" OR "PZCREDIT" OR "PZHDFC" OR "PZ HDFC" OR "CC BILLPAY") newer_than:25d';
-  const payList = Gmail.Users.Messages.list('me', { q: payQ, maxResults: 50 }).messages || [];
+  const payQ = 'from:(bank.in OR sbicard OR bobcard OR bobfinancial OR bankofbaroda OR hdfcbank OR icicibank OR axisbank OR hsbc OR aubank OR dcbbank OR cred.club OR bharatbillpay) ("credit card bill payment" OR "bill payment" OR "payment received" OR "thank you for your payment" OR "payment of" OR "payment towards" OR "credited to your" OR "PayZapp" OR "PZCREDIT" OR "PZHDFC" OR "PZ HDFC" OR "CC BILLPAY" OR "BBPS") -from:(mailers OR offers OR marketing) newer_than:25d';
+  const payList = Gmail.Users.Messages.list('me', { q: payQ, maxResults: 75 }).messages || [];
   for (const m of payList) {
     const full = fetchMessageWithRetry(m.id);
     if (!full) continue;
-    const body = extractBody(full.payload) || full.snippet || '';
+    const hdrs = Object.fromEntries((full.payload.headers || []).map(h => [h.name.toLowerCase(), h.value]));
+    const body = `${hdrs.subject || ''}\n${extractBody(full.payload) || full.snippet || ''}`;
+    if (/(statement|minimum amount due|total amount due|due date)/i.test(body) && !/(received|credited|thank you for your payment|successful)/i.test(body)) {
+      continue;
+    }
     // If it's a credit card confirmation (not the debit card PayZapp alert), record the credit card's last 4 digits
     if (!/debit card/i.test(body)) {
-      const cardM = body.match(/(?:card|ending(?:\s+in|\s+with)?|xx+|\*\*)\s*(?:no\.?\s*)?(?:xx+|x+|\*)?(\d{4})/i);
+      const cardM = body.match(/(?:card|bobcard|ending(?:\s+in|\s+with)?|xx+|x{2,}|\*\*)\s*(?:no\.?\s*)?(?:xx+|x+|\*)?(\d{4})/i);
       if (cardM) paidCards.add(cardM[1]);
     }
     // Also record the paid rupee amount (matches PayZapp PZ* debits directly to Statement Total Due!)
@@ -261,7 +297,7 @@ function checkCreditCardBillsForCalendar() {
   }
 
   // 2. Find CC Statement / Bill Due emails in last 35 days
-  const stmtQ = 'from:(bank.in OR sbicard OR bobcard OR bobfinancial OR hdfcbank OR icicibank OR axisbank OR hsbc) ("Due Date" OR "Total Amount Due") (Statement OR Bill) -from:(mailers OR offers OR marketing) newer_than:35d';
+  const stmtQ = 'from:(bank.in OR sbicard OR bobcard OR bobfinancial OR bankofbaroda OR hdfcbank OR icicibank OR axisbank OR hsbc OR aubank) ("Due Date" OR "Total Amount Due") (Statement OR Bill) -from:(mailers OR offers OR marketing) newer_than:35d';
   const stmtList = Gmail.Users.Messages.list('me', { q: stmtQ, maxResults: 30 }).messages || [];
   const DATE_PAT = '(\\d{1,2}[\\s\\-\\/]+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\\s,\\-\\/]+\\d{2,4}|\\d{1,2}[\\-\\/]\\d{1,2}[\\-\\/]\\d{2,4})';
   const seenCards = {};
@@ -271,7 +307,7 @@ function checkCreditCardBillsForCalendar() {
     if (!full) continue;
     const hdrs = Object.fromEntries((full.payload.headers || []).map(h => [h.name.toLowerCase(), h.value]));
     const text = `${hdrs.subject || ''}\n${extractBody(full.payload) || full.snippet || ''}`;
-    const cardM = text.match(/(?:card|ending(?:\s+in|\s+with)?|xx+|\*\*)\s*(?:no\.?\s*)?(?:xx+|x+|\*)?(\d{4})/i);
+    const cardM = text.match(/(?:card|bobcard|ending(?:\s+in|\s+with)?|xx+|x{2,}|\*\*)\s*(?:no\.?\s*)?(?:xx+|x+|\*)?(\d{4})/i);
     const dueM = text.match(new RegExp(`(?:payment\\s+due\\s+date|due\\s+date|pay\\s+by|due\\s+on)\\s*[:\\-]?\\s*${DATE_PAT}`, 'i'));
     if (!cardM || !dueM) continue;
 
@@ -294,14 +330,13 @@ function checkCreditCardBillsForCalendar() {
     const tag = `[SpendLens:CC:${last4}]`;
     const dueStr = Utilities.formatDate(c.dueDt, 'Asia/Kolkata', 'dd MMM');
     const daysLeft = Math.round((c.dueDt - today) / 86400000);
-    const isPaid = paidCards.has(last4) || (c.dueNum > 0 && paidAmounts.has(c.dueNum));
+    const manualPaidTs = Number(props.getProperty(`manual_paid_${last4}`) || 0);
+    const isManualPaid = manualPaidTs > 0 && ((Date.now() - manualPaidTs) / 86400000) <= 25;
+    const isPaid = isManualPaid || paidCards.has(last4) || (c.dueNum > 0 && paidAmounts.has(c.dueNum));
 
     // If paid, clean up today's/upcoming unpaid reminders for this card
     if (isPaid) {
-      const upcoming = cal.getEvents(today, new Date(today.getTime() + 10 * 86400000));
-      for (const ev of upcoming) {
-        if ((ev.getDescription() || '').includes(tag)) ev.deleteEvent();
-      }
+      clearCalendarRemindersForCard(last4);
       Logger.log(`Card ${c.bankName} ${last4} is PAID — cleared reminders.`);
       continue;
     }
