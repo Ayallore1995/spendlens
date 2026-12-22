@@ -254,6 +254,7 @@ async function loadState() {
       state.wallets = normalizeWalletsList(parsed.wallets);
       state.creditCards = parsed.creditCards || {};
       state.hiddenCards = Array.isArray(parsed.hiddenCards) ? parsed.hiddenCards : [];
+      state.deletedTxIds = Array.isArray(parsed.deletedTxIds) ? parsed.deletedTxIds : [];
       state.categoryColors = parsed.categoryColors || {};
       state.syncConfig = { url: DEFAULT_SYNC_URL, token: '', days: 14, autoSync: false, lastSyncedAt: '', ...(parsed.syncConfig || {}) };
       if (!state.syncConfig.url) state.syncConfig.url = DEFAULT_SYNC_URL;
@@ -264,7 +265,11 @@ async function loadState() {
   populateSyncConfigUI();
   reclassifyAndRender();
   if (state.syncConfig.autoSync && state.syncConfig.url && state.syncConfig.token) {
-    runLiveGmailSync(true);
+    const lastMs = Date.parse(state.syncConfig.lastSyncedAt || '') || 0;
+    const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+    if (!lastMs || (Date.now() - lastMs) >= TWO_HOURS_MS) {
+      setTimeout(() => runLiveGmailSync(true), 3000);
+    }
   }
 }
 
@@ -277,23 +282,15 @@ function saveState() {
     wallets: state.wallets,
     creditCards: state.creditCards,
     hiddenCards: state.hiddenCards,
+    deletedTxIds: state.deletedTxIds || [],
     categoryColors: state.categoryColors,
     syncConfig: state.syncConfig
   };
-  // 1. Primary storage: IndexedDB (no 5MB limit — safely stores 10+ years of transactions!)
-  const p = SpendDB.set(STORAGE_KEY, payload).catch((e) => {
+  // Primary async storage: IndexedDB (no 5MB limit and never blocks the UI thread like localStorage JSON.stringify)
+  return SpendDB.set(STORAGE_KEY, payload).catch((e) => {
     console.error('IndexedDB save failed:', e);
     showToast(`Storage warning: ${e?.message || e}`);
   });
-  // 2. Also keep localStorage in sync if small (< 2,500 txns); otherwise clear oversized legacy entry
-  try {
-    if (state.rawTransactions.length <= 2500) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } else {
-      localStorage.removeItem(STORAGE_KEY);
-    }
-  } catch (_) {}
-  return p;
 }
 
 function populateSyncConfigUI() {
@@ -416,7 +413,7 @@ async function runLiveGmailSync(silent = false, resume = false) {
 
   const origText = btn.textContent;
   const totalDays = silent
-    ? Math.min(days || 14, 14)
+    ? Math.min(days || 3, 3)
     : (resume && state.syncConfig.resumeRemainingDays > 0 ? state.syncConfig.resumeRemainingDays : (days || 14));
   syncAbortFlag = false;
   btn.textContent = '⏳ Syncing...';
@@ -534,8 +531,10 @@ async function runLiveGmailSync(silent = false, resume = false) {
 
         // Save progress after every page/chunk!
         state.syncConfig.lastSyncedAt = new Date().toISOString();
-        saveState();
-        if (res.added > 0) reclassifyAndRender();
+        if (res.added > 0 || stmtUpdated > 0) {
+          saveState();
+          reclassifyAndRender();
+        }
 
         pageToken = data.nextPageToken || '';
         if (pageToken || cIdx < chunks.length - 1) {
@@ -556,6 +555,9 @@ async function runLiveGmailSync(silent = false, resume = false) {
       }
     }
 
+    state.syncConfig.lastSyncedAt = new Date().toISOString();
+    saveState();
+
     if (progPct) progPct.textContent = syncAbortFlag ? 'Paused' : '100%';
     if (progBar) progBar.style.width = syncAbortFlag ? progBar.style.width : '100%';
     if (progText) progText.textContent = syncAbortFlag
@@ -563,7 +565,7 @@ async function runLiveGmailSync(silent = false, resume = false) {
       : `Complete! +${totalAdded} new • ${totalSkipped} already in app`;
 
     populateSyncConfigUI();
-    reclassifyAndRender();
+    if (totalAdded > 0) reclassifyAndRender();
 
     if (!silent || totalAdded > 0) {
       showToast(`${syncAbortFlag ? 'Sync paused' : 'Gmail Synced'}! +${totalAdded} new • ${totalSkipped} already in app${totalIgnored ? ` • ${totalIgnored} ignored` : ''}`);
