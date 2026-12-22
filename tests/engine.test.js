@@ -151,6 +151,27 @@ describe('SpendEngine — Deduplication & Legacy Healing', () => {
     assert.equal(active[0].amount, 2000);
     assert.match(active[0].account, /ICICI credit 4001/i);
   });
+
+  it('deduplicates ICICI credit card ₹2,000 charge + Amazon Pay FASTag confirmation email and categorizes as FUEL & CAR', () => {
+    const iciciCard = {
+      id: 'gm_ic_amz', source: 'gmail', sources: ['gmail'], date: '2026-12-20', time: '11:05',
+      place: 'AMAZON PAY', merchantKey: 'AMAZON PAY', amount: 2000, drcr: 'DR',
+      account: 'ICICI credit 4001', bank: 'ICICI', note: 'ICICI Bank Credit Card Alert', flags: [], duplicateOf: null
+    };
+    const amzFastag = {
+      id: 'gm_amz_ft', source: 'gmail', sources: ['gmail'], date: '2026-12-20', time: '11:06',
+      place: 'AMAZON PAY FASTAG', merchantKey: 'AMAZON PAY FASTAG', amount: 2000, drcr: 'DR',
+      account: 'Amazon Pay', bank: 'Amazon Pay', walletId: 'amazon_pay',
+      note: 'Your Amazon Pay FASTag recharge of Rs. 2000 is successful', flags: [], duplicateOf: null
+    };
+    const res = SpendEngine.classifyAll([amzFastag, iciciCard], SpendEngine.DEFAULT_RULES);
+    const active = res.filter(t => !t.duplicateOf);
+    assert.equal(active.length, 1);
+    assert.equal(active[0].id, 'gm_ic_amz');
+    assert.equal(active[0].amount, 2000);
+    assert.equal(active[0].category, 'FUEL & CAR');
+    assert.match(active[0].place, /FASTAG/i);
+  });
 });
 
 describe('SpendEngine — Axio CSV & Analytics / Wallet Ledger', () => {

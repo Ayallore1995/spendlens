@@ -19,7 +19,7 @@ const SpendEngine = (() => {
     'FAMILY & SPLITWISE',
     'SHOPPING',
     'CAB / AUTO / COMMUTE',
-    'FUEL',
+    'FUEL & CAR',
     'PLANE / BUS / TRAIN',
     'HOTELS & STAYS',
     'HEALTH',
@@ -73,9 +73,9 @@ const SpendEngine = (() => {
     // Restaurants, Cafes, Bakeries & Bars (eating out)
     { id: 'r_dining', name: 'Restaurants & Dining', matchField: 'place', pattern: 'POPEYES|EVERSUB|SUBWAY|STARBUCKS|THIRD WAVE|COFFEE|CAFFEINE|BAR |BAAR|PUB|CAFE|RESTAURANT|KITCHEN|BAKERY|CAKE MANE|MILKBAR|DOMINOS|JUBILANTFOOD|MCDONALDS|KFC|BURGER|PIZZA|PIZZERIA|BIRYANI|DARSHINI|UDUPI|HALDIRAM|PURANI DILLI|PERCH|HMS HOST|FOODS AND HOSPITA|PANI PURI|HOSPITALITY', isRegex: true, actionKind: 'expense', category: 'RESTAURANTS & DINING', priority: 80 },
 
-    // Tolls, Fuel & Local Commute (fixes Axio marking FASTag as EXPENSE=No and Filling stations as UNKNOWN)
-    { id: 'r_fastag', name: 'FASTag & Tolls', matchField: 'place', pattern: 'TOLLPLAZA|TOLL|FASTAG|NHAI|IHMCL|NETC|ELECTRONICCITYPHASE', isRegex: true, actionKind: 'expense', category: 'CAB / AUTO / COMMUTE', priority: 88 },
-    { id: 'r_fuel', name: 'Fuel & Petrol Stations', matchField: 'place', pattern: 'PETROL|DIESEL|FUEL|FILLING|CNG|SHRESHTHA|HPCL|BPCL|IOCL|INDIAN OIL|BHARAT PETROLEUM|HINDUSTAN PETROLEUM|SHELL|NAYARA|JIO-BP', isRegex: true, actionKind: 'expense', category: 'FUEL', priority: 86 },
+    // Tolls, Fuel & Car (fixes Axio marking FASTag as EXPENSE=No and Filling stations as UNKNOWN)
+    { id: 'r_fastag', name: 'FASTag & Tolls', matchField: 'place', pattern: 'TOLLPLAZA|TOLL|FASTAG|NHAI|IHMCL|NETC|ELECTRONICCITYPHASE', isRegex: true, actionKind: 'expense', category: 'FUEL & CAR', priority: 88 },
+    { id: 'r_fuel', name: 'Fuel, Car Service & Auto', matchField: 'place', pattern: 'PETROL|DIESEL|FUEL|FILLING|CNG|SHRESHTHA|HPCL|BPCL|IOCL|INDIAN OIL|BHARAT PETROLEUM|HINDUSTAN PETROLEUM|SHELL|NAYARA|JIO-BP|CAR WASH|CAR SERVICE|AUTO CARE|SERVICE CENTER|TYRE|TIRE|PARKING|MECHANIC|GOMECHANIC|MARUTI|HYUNDAI|TATA MOTORS|HONDA CARS|TOYOTA|MAHINDRA|KIA|SKODA|VOLKSWAGEN|SPINNY|CARS24|MOTOR INSURANCE', isRegex: true, actionKind: 'expense', category: 'FUEL & CAR', priority: 86 },
     { id: 'r_hotels', name: 'Hotels & Stays (MMT, Airbnb, Resorts)', matchField: 'place', pattern: 'MAKEMYTRIP|MMT|AIRBNB|AGODA|BOOKING\\.COM|OYO|TREEBO|MARRIOTT|HYATT|TAJ |ITC HOTEL|NOVOTEL|RADISSON|IBIS|RESORT|STAYVISTA|HOSTELWORLD', isRegex: true, actionKind: 'expense', category: 'HOTELS & STAYS', priority: 85 },
     { id: 'r_intercity_travel', name: 'Planes, Buses & Trains', matchField: 'place', pattern: 'INDIGO|AIR INDIA|VISTARA|AKASA|SPICEJET|AIRLINES|REDBUS|ABHIBUS|IRCTC|RAILWAY|GOIBIBO|CLEARTRIP|IXIGO|EASEMYTRIP|YATRA|KSRTC|VRL', isRegex: true, actionKind: 'expense', category: 'PLANE / BUS / TRAIN', priority: 84 },
     { id: 'r_commute', name: 'Cabs, Autos & Metro', matchField: 'place', pattern: 'UBER|OLA|RAPIDO|NAMMA YATRI|BLUSMART|BMRCL|BMTC|METRO', isRegex: true, actionKind: 'expense', category: 'CAB / AUTO / COMMUTE', priority: 80 },
@@ -124,8 +124,9 @@ const SpendEngine = (() => {
       'PLANE / BUS / TRAIN': 'PLANE / BUS / TRAIN',
       'TRAVEL': 'CAB / AUTO / COMMUTE',
       'CAB / AUTO / COMMUTE': 'CAB / AUTO / COMMUTE',
-      'CAR': 'CAB / AUTO / COMMUTE',
-      'FUEL': 'FUEL',
+      'CAR': 'FUEL & CAR',
+      'FUEL': 'FUEL & CAR',
+      'FUEL & CAR': 'FUEL & CAR',
       'HEALTH': 'HEALTH',
       'HOUSE BILLS': 'HOUSE BILLS',
       'BILLS': 'BILLS & UTILITIES',
@@ -1405,7 +1406,7 @@ const SpendEngine = (() => {
         // Exact ₹2,000 multiple via Amazon / GPay -> likely FASTag recharge (flagged for quick confirm)
         if (tx.category === 'UNCATEGORIZED' && tx.amount > 0 && tx.amount % 2000 === 0 && tx.amount <= 6000 &&
             /(AMAZON|GPAY|GOOGLE PAY|FASTAG)/i.test(hayAll)) {
-          tx.category = 'CAB / AUTO / COMMUTE';
+          tx.category = 'FUEL & CAR';
           tx.needsReview = true;
           tx.kindReason = 'Guessed: ₹2k FASTag chunk (tap to confirm)';
           tx.flags.push('Unsure — confirm');
@@ -1413,11 +1414,11 @@ const SpendEngine = (() => {
           // Semi-smart keyword heuristics (marked needsReview so user can confirm/remember in 1 tap!)
           let guessed = null;
           if (/(MEDICAL|MEDS|DR |DOCTOR|CLINIC|LAB|SCAN|DENTAL|OPTICAL|HEALTH)/i.test(hayAll)) guessed = 'HEALTH';
-          else if (/(PETROL|DIESEL|PUMP|FUEL|HPCL|BPCL|IOCL|SHELL|AUTO CARE|SERVICE CENTER)/i.test(hayAll)) guessed = 'FUEL';
+          else if (/(PETROL|DIESEL|PUMP|FUEL|HPCL|BPCL|IOCL|SHELL|AUTO CARE|SERVICE CENTER|CAR WASH|CAR SERVICE|TYRE|TIRE|PARKING|FASTAG|TOLL|MECHANIC)/i.test(hayAll)) guessed = 'FUEL & CAR';
           else if (/(CAFE|TEA|CHAI|BAKERY|SWEETS|JUICE|SNACK|HOTEL|MESS|TIFFIN|DHABA|RESTRO|FOOD|KITCHEN|BISTRO|CAKE|ICE CREAM)/i.test(hayAll)) guessed = 'RESTAURANTS & DINING';
           else if (/(MART|PROVISION|STORE|DAIRY|MILK|VEG|FRUIT|MEAT|FISH|CHICKEN|EGG|GROCER|BAZAAR|ORGANIC)/i.test(hayAll)) guessed = 'GROCERIES';
           else if (/(SALON|BARBER|SPA|GROOM|BEAUTY|PARLOUR|COSMETIC)/i.test(hayAll)) guessed = 'PERSONAL CARE';
-          else if (/(PARKING|METRO|AUTO|CAB|TAXI|TOLL|TRAVEL|TOURS)/i.test(hayAll)) guessed = 'CAB / AUTO / COMMUTE';
+          else if (/(METRO|AUTO|CAB|TAXI|TRAVEL|TOURS)/i.test(hayAll)) guessed = 'CAB / AUTO / COMMUTE';
           else if (/(INTERNET|FIBER|WIFI|MOBILE|RECHARGE|DTH|WATER|GAS|POWER|ELECTRIC|BROADBAND)/i.test(hayAll)) guessed = 'BILLS & UTILITIES';
           else if (/(BOOK|STATIONERY|PRINT|XEROX|COURSE|ACADEMY|SCHOOL|COLLEGE)/i.test(hayAll)) guessed = 'EDUCATION';
           else if (/(GIFT|FLOWER|BOUQUET|FLORIST)/i.test(hayAll)) guessed = 'GIFTS';
@@ -1486,7 +1487,7 @@ const SpendEngine = (() => {
       const d2 = extractAcctDigits(a2);
       return !!(d1 && d2 && (d1 === d2 || d1.endsWith(d2) || d2.endsWith(d1)));
     };
-    const sourceOrder = (t) => (t.source === 'axio' ? 0 : (t.isSwiggyReceipt || t.isOrderReceipt || t.isShoppingReceipt || t.isGyftrVoucher) ? 2 : 1);
+    const sourceOrder = (t) => (t.source === 'axio' ? 0 : (t.isSwiggyReceipt || t.isOrderReceipt || t.isShoppingReceipt || t.isGyftrVoucher || t.walletId === 'amazon_pay') ? 2 : 1);
     const ordered = [...list].sort((a, b) => sourceOrder(a) - sourceOrder(b));
     const seenByRupee = new Map(); // bucket by rounded integer rupee for O(1) lookup (supports ±₹1.50 Swiggy rounding)
     for (const tx of ordered) {
@@ -1640,6 +1641,28 @@ const SpendEngine = (() => {
             if (tx.source === 'gmail' && tx.place && !tx._wasGenericAlert && prev.place.includes('@') && !tx.place.includes('@')) {
               prev.note = prev.note ? `${prev.note} • ${tx.place}` : tx.place;
             }
+            break outer;
+          }
+
+          // 3d2. Bank/Credit Card debit + Amazon Pay confirmation email (e.g. ICICI card used on Amazon for FASTag / bills / orders)
+          if (tx.walletId === 'amazon_pay' && !prev.walletId && prev.bank !== 'Amazon Pay' && dDiff <= 1 &&
+              (/(AMAZON|FASTAG|ASSPL|AMZN)/i.test(prev.place || '') || prev._wasGenericAlert || /FASTAG/i.test(tx.place || ''))) {
+            dupMatch = prev;
+            tx.duplicateOf = prev.id;
+            if (/FASTAG/i.test(`${tx.place || ''} ${tx.note || ''}`)) {
+              if (!prev.manualOverride) {
+                prev.place = 'AMAZON PAY FASTAG';
+                prev.merchantKey = 'AMAZON PAY FASTAG';
+                prev.category = 'FUEL & CAR';
+                prev.needsReview = false;
+                prev.kindReason = 'FASTag via Amazon Pay (merged with card charge)';
+              }
+            } else if (prev._wasGenericAlert && tx.place) {
+              prev.place = tx.place;
+              prev.merchantKey = tx.merchantKey;
+              prev._wasGenericAlert = false;
+            }
+            if (!prev.flags.includes('Merged Amazon Pay receipt')) prev.flags.push('Merged Amazon Pay receipt');
             break outer;
           }
 
