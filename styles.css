@@ -460,7 +460,15 @@ tr.excluded-row td { opacity: 0.62; }
   transition: 0.2s ease;
   z-index: 60;
 }
-.toast.show { opacity: 1; transform: translateY(0); }
+.toast.show {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
 
 .empty-state {
   text-align: center;

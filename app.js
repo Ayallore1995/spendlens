@@ -587,12 +587,22 @@ function reclassifyAndRender() {
   renderAll();
 }
 
-function showToast(msg) {
+function showToast(msg, action = null) {
   const el = document.getElementById('toast');
-  el.textContent = msg;
+  if (action && action.label && typeof action.onClick === 'function') {
+    el.innerHTML = `<span>${escapeHtml(msg)}</span><button class="btn btn-sm" type="button" id="toastActionBtn" style="padding:3px 9px;font-size:11.5px;color:var(--accent);border-color:var(--accent);">${escapeHtml(action.label)}</button>`;
+    document.getElementById('toastActionBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      el.classList.remove('show');
+      clearTimeout(showToast._t);
+      action.onClick();
+    });
+  } else {
+    el.textContent = msg;
+  }
   el.classList.add('show');
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => el.classList.remove('show'), 3200);
+  showToast._t = setTimeout(() => el.classList.remove('show'), action ? 6000 : 3200);
 }
 
 function getScrollTopPos() {
@@ -2751,20 +2761,36 @@ function mergeRawTransactions(incoming) {
 
 function deleteEditingTransaction() {
   if (!editingTxId) return;
-  const tx = state.transactions.find(t => t.id === editingTxId) || state.rawTransactions.find(t => t.id === editingTxId);
+  const targetId = editingTxId;
+  const rawTx = state.rawTransactions.find(t => t.id === targetId);
+  const tx = state.transactions.find(t => t.id === targetId) || rawTx;
   const label = tx ? `${tx.place || 'Transaction'} (${SpendEngine.fmtINR(tx.amount || 0)})` : 'this transaction';
   if (!confirm(`Remove ${label}?\n\nIt won't come back on future Gmail syncs.`)) return;
 
-  state.rawTransactions = state.rawTransactions.filter(t => t.id !== editingTxId);
+  const rawBackup = rawTx ? { ...rawTx } : null;
+  state.rawTransactions = state.rawTransactions.filter(t => t.id !== targetId);
+  state.transactions = state.transactions.filter(t => t.id !== targetId);
   if (!Array.isArray(state.deletedTxIds)) state.deletedTxIds = [];
-  if (!state.deletedTxIds.includes(editingTxId)) state.deletedTxIds.push(editingTxId);
+  if (!state.deletedTxIds.includes(targetId)) state.deletedTxIds.push(targetId);
   editingTxId = null;
 
   document.getElementById('editModal').classList.remove('open');
-  recomputeAll();
-  saveState();
   renderAll();
-  showToast(`Removed ${label} ✓`);
+  setTimeout(() => saveState(), 0);
+
+  showToast(`Removed ${label}`, rawBackup ? {
+    label: '↩ Undo',
+    onClick: () => {
+      state.deletedTxIds = (state.deletedTxIds || []).filter(id => id !== targetId);
+      if (!state.rawTransactions.some(t => t.id === targetId)) {
+        state.rawTransactions.push(rawBackup);
+      }
+      recomputeAll();
+      renderAll();
+      setTimeout(() => saveState(), 0);
+      showToast(`Restored ${label} ✓`);
+    }
+  } : null);
 }
 
 // =========================================================================
