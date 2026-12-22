@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "description": "Local personal spend, wallet & Splitwise tracker for Indian banks",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
   "dependencies": {
     "@capacitor/android": "^6.2.0",
     "@capacitor/core": "^6.2.0",
