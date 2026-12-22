@@ -1552,7 +1552,7 @@ function ordinal(n) {
 function isRealCreditCardAccount(acct) {
   if (!acct) return false;
   if (!/credit/i.test(acct)) return false;
-  if (/debit|fastag|wallet|swiggy|amazon pay|upi|savings/i.test(acct)) return false;
+  if (/debit|fastag|wallet|swiggy|upi|savings/i.test(acct)) return false;
   // Require a 4- or 5-digit card suffix (5 digits for AmEx) so generic strings don't clutter the list
   return /(?:^|[^0-9])\d{4,5}\s*$/.test(acct);
 }
@@ -1681,7 +1681,15 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
   return [...byLast4.entries()].map(([last4, account]) => {
     const { cfg } = findCardConfig(account);
     const brand = getCardBrandMeta(account);
-    const matchesCard = (t) => t.account === account || (isRealCreditCardAccount(t.account) && (t.account || '').endsWith(last4));
+    const bankPrefix = (account || '').split(/\s+/)[0]?.toUpperCase() || '';
+    const matchesCard = (t) => {
+      if (t.account === account) return true;
+      const acct = String(t.account || '');
+      if (!acct.endsWith(last4)) return false;
+      if (isRealCreditCardAccount(acct)) return true;
+      if (/debit|fastag|wallet|swiggy|upi|savings/i.test(acct)) return false;
+      return !!(bankPrefix && (acct.toUpperCase().startsWith(bankPrefix) || String(t.bank || '').toUpperCase() === bankPrefix));
+    };
 
     const allCardTx = activeAll.filter(matchesCard);
     const scopedCardTx = activeScoped.filter(matchesCard);
