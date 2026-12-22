@@ -344,7 +344,7 @@ const SpendEngine = (() => {
   // =========================================================================
   const GENERIC_ALERT_RE = /(?:transaction\s+alert|payment\s+alert|a\s+payment\s+was\s+made|you\s+have\s+done\s+a\s+upi\s+txn|view:\s*account\s+update|(?:inr|rs\.?|₹)\s*[\d.,]+\s*(?:was\s+)?(?:spent|debited|paid)\s+on\s+(?:your\s+)?(?:credit\s+|debit\s+)?card|debited\s+via\s+(?:credit|debit)\s+card|(?:imps|neft|rtgs)\s+transaction\s+through|debit\s+intimation|credit\s+intimation|account\s+alert|card\s+alert|^debit$|^credit$|^transaction\s+success$|^alert$|^intimation$|^dear\s+(?:customer|cardholder))/i;
 
-  const PROMO_OR_SPAM_PLACE_RE = /(?:is\s+ready\s+to\s+be\s+credited|one\s+tap\s*=.*cashback|exclusive\s+invite|travel\s+with\s+crew|life\s+cover|get\s+up\s*to\s+rs|lowered\s+rate|dear\s+millennia\s+cardholder|tap\s+your\s+way\s+to\s+savings|up\s*to\s+rs\.?\s*\d+\s+vouchers|exclusive\s+voucher\s+for|important\s+information|important\s+update|important\s+notice)/i;
+  const PROMO_OR_SPAM_PLACE_RE = /(?:is\s+ready\s+to\s+be\s+credited|one\s+tap\s*=.*cashback|exclusive\s+invite|travel\s+with\s+crew|life\s+cover|get\s+up\s*to\s+rs|lowered\s+rate|dear\s+millennia\s+cardholder|tap\s+your\s+way\s+to\s+savings|up\s*to\s+rs\.?\s*\d+\s+vouchers|exclusive\s+voucher\s+for|important\s+information|important\s+update|important\s+notice|celebrate\s+bigger|festive\s+season|festive\s+offer|limited\s+period\s+offer|instant\s+discount|no\s+cost\s+emi|convert\s+to\s+emi|special\s+offer)/i;
 
   // Ordered brand canonicalization rules (corporate / truncated billing descriptors -> clean brand)
   const BRAND_CANONICAL_MAP = [
@@ -631,7 +631,7 @@ const SpendEngine = (() => {
     }
 
     // 2. Reject failed payments, low-balance reminders, OTP, statements, loans, limits, offers, policy notices
-    if (/(otp|one time password|verification code|statement|e-statement|newsletter|pre-approved|loan|smartemi|credit limit|limit increase|minimum amount due|total amount due|bill is generated|bill due|payment due|payment reminder|reward points|cashback offer|wishlist savings|offers for|kyc|auto-pay mandate|e-mandate|standing instruction|login alert|password|important information|important update|important notice|revision in|changes to|terms and conditions|most important terms|mitc|schedule of charges|lounge access|milestone benefit|welcome benefit|feature update|exclusive invite|travel with crew|life cover|lowered rate|is ready to be credited|one tap\s*=)/i.test(subjLower)) {
+    if (/(otp|one time password|verification code|statement|e-statement|newsletter|pre-approved|loan|smartemi|credit limit|limit increase|minimum amount due|total amount due|bill is generated|bill due|payment due|payment reminder|reward points|cashback offer|wishlist savings|offers for|kyc|auto-pay mandate|e-mandate|standing instruction|login alert|password|important information|important update|important notice|revision in|changes to|terms and conditions|most important terms|mitc|schedule of charges|lounge access|milestone benefit|welcome benefit|feature update|exclusive invite|travel with crew|life cover|lowered rate|is ready to be credited|one tap\s*=|celebrate bigger|festive season|festive offer|limited period offer|instant discount|no cost emi|convert to emi|special offer)/i.test(subjLower)) {
       return null;
     }
     if (/(has failed|payment failed|transaction failed|declined|pre-approved loan|personal loan up to|loan on credit card|credit limit enhancement|minimum amount due|total amount due|statement for the period|download your statement|is below inr|eligible for conversion|eligible loan amount|is ready to be credited to your)/i.test(lower)) {
@@ -2387,10 +2387,15 @@ const SpendEngine = (() => {
     else if (/dcb/i.test(fromLower) || /dcb bank/i.test(lower)) bank = 'DCB';
     if (!bank) return null;
 
-    // Extract Card last 4 digits (or fall back to bank credit for PDF-only e-statements without digits in body)
-    const cardMatch = fullText.match(/(?:card|ending(?:\s+in|\s+with)?|xx+|x{2,}|\*{2,})\s*(?:no\.?\s*)?(?:xx+|x+|\*)?(\d{4})/i);
-    if (!cardMatch && !isBillGenNotice) return null;
-    const account = cardMatch ? `${bank} credit ${cardMatch[1]}` : `${bank} credit`;
+    // Extract Card last 4 digits (handles 4514********0533, XXXX 0533) or 2-digit Axis mask (XX53)
+    const cardMatch4 = fullText.match(/(?:card|bobcard|ending(?:\s+in|\s+with)?|xx+|x{2,}|\*{2,})\s*(?:no\.?\s*)?(?:\d{4,6})?(?:xx+|x+|\*+|\s)*(\d{4})\b/i);
+    const cardMatch2 = !cardMatch4 ? fullText.match(/(?:xx+|x{2,}|\*{2,})\s*(\d{2})\b/i) : null;
+    if (!cardMatch4 && !cardMatch2 && !isBillGenNotice) return null;
+    const account = cardMatch4
+      ? `${bank} credit ${cardMatch4[1]}`
+      : cardMatch2
+        ? `${bank} credit XX${cardMatch2[1]}`
+        : `${bank} credit`;
 
     // Parse helper for dates like "02 Jan 2027", "02-Jan-2027", "02/01/2027", "28 Dec, 2026"
     const parseIndianDate = (str) => {

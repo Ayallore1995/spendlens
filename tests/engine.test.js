@@ -61,12 +61,24 @@ describe('SpendEngine — Bank Email Parsing', () => {
     const junk = [
       { subject: 'Your OTP is 482910', from: 'alerts@hdfcbank.net', body: 'Use OTP 482910 for Rs. 5000 transaction.' },
       { subject: 'Transaction Failed', from: 'alerts@dcbbank.com', body: 'Your payment of INR 1500.00 has failed.' },
-      { subject: 'Your Monthly Credit Card Statement', from: 'statements@bobfinancial.com', body: 'Total Amount Due Rs. 14,500.00 Due Date 05 Jan 2027.' }
+      { subject: 'Your Monthly Credit Card Statement', from: 'statements@bobfinancial.com', body: 'Total Amount Due Rs. 14,500.00 Due Date 05 Jan 2027.' },
+      { subject: 'Celebrate bigger this festive season with Flipkart Axis Bank Credit Card', from: 'alerts@axisbank.com', body: 'Spend Rs. 54,961 and get cashback!' }
     ];
     for (const j of junk) {
       const tx = SpendEngine.parseBankEmail({ ...j, date: '2026-12-20T09:00:00Z' });
       assert.equal(tx, null, `Should reject non-transaction email: ${j.subject}`);
     }
+  });
+
+  it('auto-silences legacy already-imported Axis festive promo rows during classifyAll', () => {
+    const legacyPromo = {
+      id: 'gm_promo1', source: 'gmail', sources: ['gmail'], date: '2026-11-30', time: '13:08',
+      place: 'CELEBRATE BIGGER THIS FESTIVE SEASON WITH FL', merchantKey: 'CELEBRATE BIGGER THIS FESTIVE SEASON WITH FL',
+      amount: 48111, drcr: 'DR', account: 'Axis credit 0533', bank: 'Axis', note: 'Axis promo', flags: [], duplicateOf: null
+    };
+    const res = SpendEngine.classifyAll([legacyPromo], SpendEngine.DEFAULT_RULES);
+    assert.equal(res[0].countsAsSpend, false);
+    assert.equal(res[0].kind, 'verification');
   });
 });
 
@@ -83,6 +95,30 @@ describe('SpendEngine — Credit Card Statement Parsing', () => {
     assert.equal(stmt.dueDay, 30);
     assert.equal(stmt.stmtDay, 10);
     assert.equal(stmt.lastStatementDue, 14520);
+  });
+
+  it('parses Axis statement with masked 4-digit (********0533) and 2-digit (XX53) card numbers', () => {
+    const stmt4 = SpendEngine.parseCreditCardStatement({
+      subject: 'Your Axis Bank Credit Card Statement',
+      from: 'cc.statements@axisbank.com',
+      date: '2026-12-15T08:00:00Z',
+      body: 'Card No. 4514********0533. Statement Date: 15-Dec-2026. Payment Due Date: 04-Jan-2027. Total Amount Due: INR 18,450.00.'
+    });
+    assert.ok(stmt4);
+    assert.equal(stmt4.account, 'Axis credit 0533');
+    assert.equal(stmt4.dueDay, 4);
+    assert.equal(stmt4.lastStatementDue, 18450);
+
+    const stmt2 = SpendEngine.parseCreditCardStatement({
+      subject: 'Axis Bank Credit Card Statement for Card XX53',
+      from: 'cc.statements@axisbank.com',
+      date: '2026-12-15T08:00:00Z',
+      body: 'Your Axis Bank Credit Card ending XX53 statement is generated. Due Date: 04 Jan 2027. Total Amount Due: Rs. 18450.'
+    });
+    assert.ok(stmt2);
+    assert.equal(stmt2.account, 'Axis credit XX53');
+    assert.equal(stmt2.dueDay, 4);
+    assert.equal(stmt2.lastStatementDue, 18450);
   });
 
   it('parses HSBC PDF-only e-statement / bill-generated notice without due date or amount', () => {

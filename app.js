@@ -355,6 +355,19 @@ function findCardConfig(account) {
     const matchKey = Object.keys(state.creditCards).find(k => (k.match(/(\d{4,5})\s*$/)?.[1] || '') === last4);
     if (matchKey) return { key: matchKey, cfg: state.creditCards[matchKey] };
   }
+  const bankPrefix = (account || '').split(/\s+/)[0]?.toUpperCase();
+  const tail2 = (account || '').match(/XX(\d{2})\s*$/i)?.[1];
+  if (tail2) {
+    const matchKey = Object.keys(state.creditCards).find(k => {
+      const kLast4 = k.match(/(\d{4,5})\s*$/)?.[1] || '';
+      return kLast4.endsWith(tail2) && (!bankPrefix || k.toUpperCase().startsWith(bankPrefix));
+    });
+    if (matchKey) return { key: matchKey, cfg: state.creditCards[matchKey] };
+  }
+  if (bankPrefix && !last4 && !tail2) {
+    const bankMatches = Object.keys(state.creditCards).filter(k => k.toUpperCase().startsWith(bankPrefix + ' '));
+    if (bankMatches.length === 1) return { key: bankMatches[0], cfg: state.creditCards[bankMatches[0]] };
+  }
   return { key: account, cfg: {} };
 }
 
