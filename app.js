@@ -2446,9 +2446,13 @@ function splitEditAmount(divisor) {
 
 function openAddSpendModal() {
   populateAccountDatalist();
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const nowTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   document.getElementById('addSpendAmount').value = '';
   document.getElementById('addSpendDate').value = todayIso;
+  const timeEl = document.getElementById('addSpendTime');
+  if (timeEl) timeEl.value = nowTime;
   document.getElementById('addSpendMerchant').value = '';
   document.getElementById('addSpendAccount').value = 'Cash';
   document.getElementById('addSpendNote').value = '';
@@ -2460,7 +2464,12 @@ function openAddSpendModal() {
 
 function saveManualSpend() {
   const amount = Math.round((parseFloat(document.getElementById('addSpendAmount').value) || 0) * 100) / 100;
-  const date = document.getElementById('addSpendDate').value || new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const fallbackDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const fallbackTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const date = document.getElementById('addSpendDate').value || fallbackDate;
+  const timeRaw = (document.getElementById('addSpendTime')?.value || '').trim();
+  const time24 = /^\d{2}:\d{2}/.test(timeRaw) ? timeRaw.slice(0, 5) : fallbackTime;
   const place = (document.getElementById('addSpendMerchant').value || '').trim();
   const category = document.getElementById('addSpendCategory').value || 'OTHER';
   const account = (document.getElementById('addSpendAccount').value || '').trim() || 'Cash';
@@ -2469,8 +2478,6 @@ function saveManualSpend() {
   if (amount <= 0) return showToast('Enter a valid amount.');
   if (!place) return showToast('Enter a merchant or description.');
 
-  const now = new Date();
-  const time24 = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const acctUpper = account.toUpperCase();
   const bankGuess = acctUpper.includes('HDFC') ? 'HDFC'
     : acctUpper.includes('ICICI') ? 'ICICI'
@@ -2513,8 +2520,8 @@ function saveManualSpend() {
   state.rawTransactions.push(tx);
   document.getElementById('addSpendModal').classList.remove('open');
   recomputeAll();
-  saveState();
   renderAll();
+  setTimeout(() => saveState(), 0);
   showToast(`Added ${place} (${SpendEngine.fmtINR(amount)}) ✓`);
 }
 
@@ -2542,6 +2549,10 @@ function openEditModal(txId) {
   if (amtInp) amtInp.value = tx.amount;
   const acctInp = document.getElementById('editAccountInput');
   if (acctInp) acctInp.value = tx.account || '';
+  const dateInp = document.getElementById('editDateInput');
+  if (dateInp) dateInp.value = tx.date || '';
+  const timeInp = document.getElementById('editTimeInput');
+  if (timeInp) timeInp.value = /^\d{2}:\d{2}/.test(tx.time || '') ? tx.time.slice(0, 5) : '00:00';
   const resetBtn = document.getElementById('editSplitResetBtn');
   if (resetBtn) resetBtn.style.display = (raw && Number(raw.origAmount) > 0 && Number(raw.origAmount) !== Number(tx.amount)) ? 'inline-flex' : 'none';
 
@@ -2601,6 +2612,8 @@ function saveEditModal() {
   const newPlaceRaw = (document.getElementById('editMerchantInput')?.value || '').trim();
   const newAmt = Math.round((parseFloat(document.getElementById('editAmountInput')?.value) || 0) * 100) / 100;
   const newAcct = (document.getElementById('editAccountInput')?.value || '').trim();
+  const newDate = (document.getElementById('editDateInput')?.value || '').trim();
+  const newTimeRaw = (document.getElementById('editTimeInput')?.value || '').trim();
   const kind = document.getElementById('editKind').value;
   const category = document.getElementById('editCategory').value;
   const note = document.getElementById('editNote').value.trim();
@@ -2613,6 +2626,17 @@ function saveEditModal() {
   if (newAmt > 0 && newAmt !== raw.amount) {
     if (!raw.origAmount) raw.origAmount = raw.amount;
     raw.amount = newAmt;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(newDate)) {
+    raw.date = newDate;
+  }
+  if (/^\d{2}:\d{2}/.test(newTimeRaw)) {
+    const t24 = newTimeRaw.slice(0, 5);
+    raw.time = t24;
+    raw.timeDisplay = t24;
+  }
+  if (raw.date) {
+    raw.timestamp = `${raw.date}T${raw.time || '00:00'}:00`;
   }
   if (newAcct && newAcct !== raw.account) {
     raw.account = newAcct;

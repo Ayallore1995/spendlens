@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" href="icon-192.png" />
   <title>SpendLens — Personal Spend & Wallet Tracker</title>
-  <link rel="stylesheet" href="styles.css?v=80" />
+  <link rel="stylesheet" href="styles.css?v=81" />
 </head>
 <body>
   <div class="app-shell">
@@ -807,6 +807,17 @@
       </div>
       <datalist id="accountDatalist"></datalist>
 
+      <div class="grid-2" style="margin-bottom:0;">
+        <div class="form-row">
+          <label>Date</label>
+          <input type="date" class="input" id="editDateInput" />
+        </div>
+        <div class="form-row">
+          <label>Time</label>
+          <input type="time" class="input" id="editTimeInput" />
+        </div>
+      </div>
+
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:-4px 0 10px;">
         <span style="font-size:11px;color:var(--muted);">Split my share:</span>
         <button class="btn btn-sm" type="button" onclick="splitEditAmount(2)">÷2</button>
@@ -867,14 +878,18 @@
         <h3 style="margin:0;">+ Add Manual Spend</h3>
         <button class="btn btn-sm" type="button" onclick="document.getElementById('addSpendModal').classList.remove('open')">✕</button>
       </div>
+      <div class="form-row">
+        <label>Amount (₹)</label>
+        <input type="number" class="input" id="addSpendAmount" step="0.01" min="0" placeholder="e.g. 450" />
+      </div>
       <div class="grid-2" style="margin-bottom:0;">
-        <div class="form-row">
-          <label>Amount (₹)</label>
-          <input type="number" class="input" id="addSpendAmount" step="0.01" min="0" placeholder="e.g. 450" />
-        </div>
         <div class="form-row">
           <label>Date</label>
           <input type="date" class="input" id="addSpendDate" />
+        </div>
+        <div class="form-row">
+          <label>Time</label>
+          <input type="time" class="input" id="addSpendTime" />
         </div>
       </div>
       <div class="form-row">
@@ -969,8 +984,8 @@
     </button>
   </nav>
 
-  <script src="engine.js?v=80"></script>
-  <script src="app.js?v=80"></script>
+  <script src="engine.js?v=81"></script>
+  <script src="app.js?v=81"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
