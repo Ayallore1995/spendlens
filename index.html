@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" href="icon-192.png" />
   <title>SpendLens — Personal Spend & Wallet Tracker</title>
-  <link rel="stylesheet" href="styles.css?v=78" />
+  <link rel="stylesheet" href="styles.css?v=79" />
 </head>
 <body>
   <div class="app-shell">
@@ -87,7 +87,10 @@
         <div class="card tight-card">
           <div class="section-title" style="margin-bottom:6px;">
             <span>Recent Transactions</span>
-            <button class="btn btn-sm" onclick="switchTab('transactions')">See all →</button>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <button class="btn btn-sm btn-primary" type="button" id="addSpendBtn" onclick="openAddSpendModal()">+ Add Spend</button>
+              <button class="btn btn-sm" onclick="switchTab('transactions')">See all →</button>
+            </div>
           </div>
           <div id="recentTxList"></div>
         </div>
@@ -762,6 +765,10 @@
             <label>Monthly Budget Cap (₹)</label>
             <input type="number" class="input" id="cardLimitInput" min="0" placeholder="Optional, e.g. 50000" />
           </div>
+          <div class="form-row">
+            <label>Current Statement Due (₹) — for PDF-only bills like HSBC</label>
+            <input type="number" class="input" id="cardStmtDueInput" min="0" step="0.01" placeholder="Optional, e.g. 14520" />
+          </div>
         </div>
       </div>
       <div class="modal-actions">
@@ -788,10 +795,32 @@
         <div id="editOrigMerchantHint" style="font-size:11px;color:var(--muted);margin-top:3px;display:none;"></div>
       </div>
 
+      <div class="grid-2" style="margin-bottom:0;">
+        <div class="form-row">
+          <label>Amount (₹)</label>
+          <input type="number" class="input" id="editAmountInput" step="0.01" min="0" placeholder="e.g. 1500" />
+        </div>
+        <div class="form-row">
+          <label>Card / Account</label>
+          <input type="text" class="input" id="editAccountInput" list="accountDatalist" placeholder="e.g. ICICI credit 4001, Cash" />
+        </div>
+      </div>
+      <datalist id="accountDatalist"></datalist>
+
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:-4px 0 10px;">
+        <span style="font-size:11px;color:var(--muted);">Split my share:</span>
+        <button class="btn btn-sm" type="button" onclick="splitEditAmount(2)">÷2</button>
+        <button class="btn btn-sm" type="button" onclick="splitEditAmount(3)">÷3</button>
+        <button class="btn btn-sm" type="button" onclick="splitEditAmount(4)">÷4</button>
+        <button class="btn btn-sm" type="button" id="editSplitResetBtn" style="display:none;" onclick="splitEditAmount(1)">Reset</button>
+        <button class="btn btn-sm" type="button" id="editExcludeToggleBtn" style="margin-left:auto;" onclick="toggleEditExclude()">🚫 Exclude</button>
+      </div>
+
       <div class="form-row">
         <label>Transaction Type</label>
         <select id="editKind">
           <option value="expense">Real Spend (Counts in total)</option>
+          <option value="excluded">🚫 Excluded / Ignored (Kept in list, ₹0 in totals)</option>
           <option value="reimbursement">Splitwise / Family Reimbursement (Offsets Spend)</option>
           <option value="wallet_topup">Wallet / Gift Card Top-up (GyFTR, SmartBuy, etc.)</option>
           <option value="wallet_spend">Wallet Spend (Swiggy Money, Amazon Pay, etc.)</option>
@@ -827,6 +856,48 @@
         <button class="btn" id="editDeleteBtn" type="button" style="margin-right:auto;color:var(--red);border-color:rgba(248,113,113,.45);" onclick="deleteEditingTransaction()">🗑️ Remove</button>
         <button class="btn" id="editCancelBtn">Cancel</button>
         <button class="btn btn-primary" id="editSaveBtn">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADD MANUAL SPEND MODAL -->
+  <div class="modal-backdrop" id="addSpendModal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+        <h3 style="margin:0;">+ Add Manual Spend</h3>
+        <button class="btn btn-sm" type="button" onclick="document.getElementById('addSpendModal').classList.remove('open')">✕</button>
+      </div>
+      <div class="grid-2" style="margin-bottom:0;">
+        <div class="form-row">
+          <label>Amount (₹)</label>
+          <input type="number" class="input" id="addSpendAmount" step="0.01" min="0" placeholder="e.g. 450" />
+        </div>
+        <div class="form-row">
+          <label>Date</label>
+          <input type="date" class="input" id="addSpendDate" />
+        </div>
+      </div>
+      <div class="form-row">
+        <label>Merchant / Description</label>
+        <input type="text" class="input" id="addSpendMerchant" placeholder="e.g. Local Pharmacy, Auto, Tea, Barber..." />
+      </div>
+      <div class="grid-2" style="margin-bottom:0;">
+        <div class="form-row">
+          <label>Category</label>
+          <select id="addSpendCategory"></select>
+        </div>
+        <div class="form-row">
+          <label>Paid Via (Card / UPI / Cash)</label>
+          <input type="text" class="input" id="addSpendAccount" list="accountDatalist" placeholder="Cash / UPI / Card" />
+        </div>
+      </div>
+      <div class="form-row">
+        <label>Note (optional)</label>
+        <input type="text" class="input" id="addSpendNote" placeholder="Optional note..." />
+      </div>
+      <div class="modal-actions">
+        <button class="btn" type="button" onclick="document.getElementById('addSpendModal').classList.remove('open')">Cancel</button>
+        <button class="btn btn-primary" type="button" id="addSpendSaveBtn" onclick="saveManualSpend()">+ Save Spend</button>
       </div>
     </div>
   </div>
@@ -898,8 +969,8 @@
     </button>
   </nav>
 
-  <script src="engine.js?v=78"></script>
-  <script src="app.js?v=78"></script>
+  <script src="engine.js?v=79"></script>
+  <script src="app.js?v=79"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});

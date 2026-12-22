@@ -851,10 +851,11 @@ function renderOverview(scoped, a) {
       const top = dueSoon[0];
       const urgent = top.daysUntilDue <= 2;
       const whenTxt = top.daysUntilDue === 0 ? 'TODAY' : top.daysUntilDue === 1 ? 'TOMORROW' : `in ${top.daysUntilDue} days`;
+      const dueDisplayAmt = top.lastStatementDue > 0 ? top.lastStatementDue : top.billedSpend;
       bannerBox.style.display = 'block';
       bannerBox.innerHTML = `
         <div class="due-banner ${urgent ? 'urgent' : ''}" onclick="switchTab('wallets')">
-          <span><strong>⏰ ${escapeHtml(top.hasNickname ? top.nickname : top.account)}</strong> bill due <strong>${whenTxt}</strong> (${fmt(top.billedSpend)} billed)${dueSoon.length > 1 ? ` +${dueSoon.length - 1} more` : ''}</span>
+          <span><strong>⏰ ${escapeHtml(top.hasNickname ? top.nickname : top.account)}</strong> bill due <strong>${whenTxt}</strong> (${fmt(dueDisplayAmt)} ${top.lastStatementDue > 0 ? 'due' : 'billed'})${dueSoon.length > 1 ? ` +${dueSoon.length - 1} more` : ''}</span>
           <span style="display:flex;gap:6px;align-items:center;white-space:nowrap;">
             <button class="cc-edit-btn" type="button" style="color:var(--green);border-color:rgba(16,185,129,.45);background:rgba(16,185,129,.12);" onclick="event.stopPropagation(); markCardPaid('${escapeJs(top.account)}','${escapeJs(top.cycleKey)}')">✓ Paid</button>
             <span style="font-weight:700;">View →</span>
@@ -1673,7 +1674,7 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
   const activeScoped = (scopedTx || []).filter(t => !t.duplicateOf);
 
   const sumNetBilled = (txList) => {
-    const dr = txList.filter(t => t.drcr === 'DR' && t.kind !== 'verification').reduce((s, t) => s + t.amount, 0);
+    const dr = txList.filter(t => t.drcr === 'DR' && t.kind !== 'verification' && t.kind !== 'excluded').reduce((s, t) => s + t.amount, 0);
     const ref = txList.filter(t => t.kind === 'refund').reduce((s, t) => s + t.amount, 0);
     return Math.max(dr - ref, 0);
   };
@@ -1860,6 +1861,8 @@ function openCardModal(accountKey = '') {
   document.getElementById('cardStmtDayInput').value = cfg.stmtDay || '';
   document.getElementById('cardDueDayInput').value = cfg.dueDay || '';
   document.getElementById('cardLimitInput').value = cfg.limit || '';
+  const stmtDueEl = document.getElementById('cardStmtDueInput');
+  if (stmtDueEl) stmtDueEl.value = cfg.lastStatementDue || '';
   const existingTargets = parseMilestoneTargets(cfg);
   document.getElementById('cardPresetSelect').value = cfg.presetId || '';
   document.getElementById('cardMilestoneTargetInput').value = existingTargets.length ? existingTargets.join(', ') : '';
@@ -2379,10 +2382,138 @@ function deleteMemory(key) {
 // =========================================================================
 // Edit Transaction Modal
 // =========================================================================
+function populateAccountDatalist() {
+  const dl = document.getElementById('accountDatalist');
+  if (!dl) return;
+  const accts = new Set(['Cash', 'UPI', 'Swiggy Money', 'Amazon Pay', 'BigBasket Wallet']);
+  for (const k of Object.keys(state.creditCards || {})) accts.add(k);
+  for (const t of state.transactions || []) {
+    if (t.account) accts.add(t.account);
+  }
+  dl.innerHTML = [...accts].sort().map(a => `<option value="${escapeHtml(a)}"></option>`).join('');
+}
+
+function updateEditExcludeBtnUI() {
+  const btn = document.getElementById('editExcludeToggleBtn');
+  const kind = document.getElementById('editKind')?.value;
+  if (!btn) return;
+  if (kind === 'excluded') {
+    btn.textContent = '✓ Re-include';
+    btn.style.color = 'var(--green)';
+    btn.style.borderColor = 'rgba(16,185,129,.45)';
+  } else {
+    btn.textContent = '🚫 Exclude';
+    btn.style.color = 'var(--amber)';
+    btn.style.borderColor = 'rgba(251,191,36,.45)';
+  }
+}
+
+function toggleEditExclude() {
+  const kindSel = document.getElementById('editKind');
+  if (!kindSel) return;
+  kindSel.value = kindSel.value === 'excluded' ? 'expense' : 'excluded';
+  updateEditExcludeBtnUI();
+}
+
+function splitEditAmount(divisor) {
+  const raw = state.rawTransactions.find(t => t.id === editingTxId);
+  const amtInp = document.getElementById('editAmountInput');
+  if (!raw || !amtInp) return;
+  const baseAmt = Number(raw.origAmount) > 0 ? Number(raw.origAmount) : Number(raw.amount) || parseFloat(amtInp.value) || 0;
+  if (baseAmt <= 0) return;
+  const nextAmt = divisor === 1 ? baseAmt : Math.round((baseAmt / divisor) * 100) / 100;
+  amtInp.value = String(nextAmt);
+  const noteInp = document.getElementById('editNote');
+  if (noteInp) {
+    const cleaned = (noteInp.value || '').replace(/\s*•?\s*Split 1\/\d+ of ₹[\d,.]+/i, '').trim();
+    noteInp.value = divisor === 1
+      ? cleaned
+      : (cleaned ? `${cleaned} • Split 1/${divisor} of ${SpendEngine.fmtINR(baseAmt)}` : `Split 1/${divisor} of ${SpendEngine.fmtINR(baseAmt)}`);
+  }
+  const resetBtn = document.getElementById('editSplitResetBtn');
+  if (resetBtn) resetBtn.style.display = divisor === 1 ? 'none' : 'inline-flex';
+}
+
+function openAddSpendModal() {
+  populateAccountDatalist();
+  const todayIso = new Date().toISOString().slice(0, 10);
+  document.getElementById('addSpendAmount').value = '';
+  document.getElementById('addSpendDate').value = todayIso;
+  document.getElementById('addSpendMerchant').value = '';
+  document.getElementById('addSpendAccount').value = 'Cash';
+  document.getElementById('addSpendNote').value = '';
+  const catSel = document.getElementById('addSpendCategory');
+  catSel.innerHTML = SpendEngine.DEFAULT_CATEGORIES.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+  document.getElementById('addSpendModal').classList.add('open');
+  setTimeout(() => document.getElementById('addSpendAmount')?.focus(), 50);
+}
+
+function saveManualSpend() {
+  const amount = Math.round((parseFloat(document.getElementById('addSpendAmount').value) || 0) * 100) / 100;
+  const date = document.getElementById('addSpendDate').value || new Date().toISOString().slice(0, 10);
+  const place = (document.getElementById('addSpendMerchant').value || '').trim();
+  const category = document.getElementById('addSpendCategory').value || 'OTHER';
+  const account = (document.getElementById('addSpendAccount').value || '').trim() || 'Cash';
+  const note = (document.getElementById('addSpendNote').value || '').trim();
+
+  if (amount <= 0) return showToast('Enter a valid amount.');
+  if (!place) return showToast('Enter a merchant or description.');
+
+  const now = new Date();
+  const time24 = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const acctUpper = account.toUpperCase();
+  const bankGuess = acctUpper.includes('HDFC') ? 'HDFC'
+    : acctUpper.includes('ICICI') ? 'ICICI'
+    : acctUpper.includes('SBI') ? 'SBI'
+    : acctUpper.includes('AXIS') ? 'Axis'
+    : acctUpper.includes('DCB') ? 'DCB'
+    : acctUpper.includes('BOB') ? 'BoB'
+    : acctUpper.includes('HSBC') ? 'HSBC'
+    : acctUpper.includes('AU') ? 'AU'
+    : (account.split(/\s+/)[0] || 'Manual');
+  const id = `man_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const walletId = /swiggy money/i.test(account) ? 'swiggy_money' : /amazon pay/i.test(account) && !/credit/i.test(account) ? 'amazon_pay' : /bigbasket/i.test(account) ? 'bigbasket_wallet' : null;
+  const tx = {
+    id,
+    source: 'manual',
+    sources: ['manual'],
+    date,
+    time: time24,
+    timeDisplay: time24,
+    timestamp: `${date}T${time24}:00`,
+    place,
+    customPlace: place,
+    origPlace: place,
+    merchantKey: place.toUpperCase(),
+    amount,
+    drcr: 'DR',
+    account,
+    bank: bankGuess,
+    walletId,
+    category,
+    kind: walletId ? 'wallet_spend' : 'expense',
+    kindReason: 'Added manually',
+    tags: '#Manual',
+    note,
+    manualOverride: true,
+    duplicateOf: null,
+    flags: []
+  };
+
+  state.rawTransactions.push(tx);
+  document.getElementById('addSpendModal').classList.remove('open');
+  recomputeAll();
+  saveState();
+  renderAll();
+  showToast(`Added ${place} (${SpendEngine.fmtINR(amount)}) ✓`);
+}
+
 function openEditModal(txId) {
   const tx = state.transactions.find(t => t.id === txId);
   if (!tx) return;
+  const raw = state.rawTransactions.find(t => t.id === txId);
   editingTxId = txId;
+  populateAccountDatalist();
 
   document.getElementById('editModalTitle').textContent = 'Edit Transaction';
   document.getElementById('editModalSub').textContent = `${tx.date} ${tx.timeDisplay} • ${tx.account} • ${SpendEngine.fmtINR(tx.amount)} (${tx.drcr})`;
@@ -2397,6 +2528,13 @@ function openEditModal(txId) {
 
   const merchInp = document.getElementById('editMerchantInput');
   if (merchInp) merchInp.value = tx.place || '';
+  const amtInp = document.getElementById('editAmountInput');
+  if (amtInp) amtInp.value = tx.amount;
+  const acctInp = document.getElementById('editAccountInput');
+  if (acctInp) acctInp.value = tx.account || '';
+  const resetBtn = document.getElementById('editSplitResetBtn');
+  if (resetBtn) resetBtn.style.display = (raw && Number(raw.origAmount) > 0 && Number(raw.origAmount) !== Number(tx.amount)) ? 'inline-flex' : 'none';
+
   const origHint = document.getElementById('editOrigMerchantHint');
   const rawBankPlace = (tx._rawPlace || '').trim();
   if (origHint) {
@@ -2434,6 +2572,7 @@ function openEditModal(txId) {
       : `<strong>Remember for this merchant</strong> (apply name &amp; category to all matching transactions)`;
   }
   toggleWalletRow();
+  updateEditExcludeBtnUI();
 
   document.getElementById('editModal').classList.add('open');
 }
@@ -2441,6 +2580,7 @@ function openEditModal(txId) {
 function toggleWalletRow() {
   const k = document.getElementById('editKind').value;
   document.getElementById('editWalletRow').style.display = (k === 'wallet_topup' || k === 'wallet_spend') ? 'block' : 'none';
+  updateEditExcludeBtnUI();
 }
 
 function saveEditModal() {
@@ -2449,15 +2589,34 @@ function saveEditModal() {
   if (!raw) return;
 
   const newPlaceRaw = (document.getElementById('editMerchantInput')?.value || '').trim();
+  const newAmt = Math.round((parseFloat(document.getElementById('editAmountInput')?.value) || 0) * 100) / 100;
+  const newAcct = (document.getElementById('editAccountInput')?.value || '').trim();
   const kind = document.getElementById('editKind').value;
   const category = document.getElementById('editCategory').value;
   const note = document.getElementById('editNote').value.trim();
   const remember = document.getElementById('editRemember').checked;
   const walletId = (kind === 'wallet_topup' || kind === 'wallet_spend') ? document.getElementById('editWalletId').value : null;
 
-  // Preserve original raw bank text before first custom rename so merchantMemory matching always works
+  // Preserve original raw bank text & amount before first custom edit
   if (!raw.origPlace) raw.origPlace = raw.place || '';
   if (!raw.origMerchantKey) raw.origMerchantKey = (classifiedTx?._rawMerchantKey || raw.merchantKey || raw.origPlace || '').toUpperCase().trim();
+  if (newAmt > 0 && newAmt !== raw.amount) {
+    if (!raw.origAmount) raw.origAmount = raw.amount;
+    raw.amount = newAmt;
+  }
+  if (newAcct && newAcct !== raw.account) {
+    raw.account = newAcct;
+    const acctUpper = newAcct.toUpperCase();
+    if (acctUpper.includes('HDFC')) raw.bank = 'HDFC';
+    else if (acctUpper.includes('ICICI')) raw.bank = 'ICICI';
+    else if (acctUpper.includes('SBI')) raw.bank = 'SBI';
+    else if (acctUpper.includes('AXIS')) raw.bank = 'Axis';
+    else if (acctUpper.includes('DCB')) raw.bank = 'DCB';
+    else if (acctUpper.includes('BOB')) raw.bank = 'BoB';
+    else if (acctUpper.includes('HSBC')) raw.bank = 'HSBC';
+    else if (acctUpper.includes('AU')) raw.bank = 'AU';
+    else raw.bank = newAcct.split(/\s+/)[0] || raw.bank;
+  }
 
   const finalPlace = newPlaceRaw || raw.place;
   const placeChanged = finalPlace !== (classifiedTx?.place || raw.place);
@@ -2473,7 +2632,7 @@ function saveEditModal() {
   raw.note = note;
   raw.walletId = walletId;
   raw.manualOverride = true;
-  raw.kindReason = 'Manually updated';
+  raw.kindReason = kind === 'excluded' ? 'Excluded by user' : 'Manually updated';
 
   if (remember) {
     const origKey = raw.origMerchantKey;
@@ -2858,6 +3017,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const stmtDay = parseInt(document.getElementById('cardStmtDayInput').value, 10) || null;
     const dueDay = parseInt(document.getElementById('cardDueDayInput').value, 10) || null;
     const limit = parseFloat(document.getElementById('cardLimitInput').value) || 0;
+    const manualStmtDueRaw = document.getElementById('cardStmtDueInput')?.value ?? '';
+    const lastStatementDue = manualStmtDueRaw === '' ? 0 : (Math.round((parseFloat(manualStmtDueRaw) || 0) * 100) / 100);
     const rawTargetsStr = document.getElementById('cardMilestoneTargetInput').value || '';
     const milestoneTargets = parseMilestoneTargetsStr(rawTargetsStr);
     const milestoneTarget = milestoneTargets[0] || 0;
@@ -2884,6 +3045,8 @@ document.addEventListener('DOMContentLoaded', () => {
       stmtDay,
       dueDay,
       limit,
+      lastStatementDue,
+      ...(lastStatementDue > 0 && !existingCfg.lastStmtEmailDate ? { lastStmtEmailDate: new Date().toISOString() } : {}),
       milestoneTarget,
       milestoneTargets,
       milestonePeriod,

@@ -46,7 +46,9 @@ describe('UI DOM & Inline Handler Contract', () => {
     const coreIds = [
       'kpiGrid', 'dueBannerBox', 'homeWidgetsRow', 'homeCcStrip',
       'creditCardsGrid', 'walletGrid', 'bottomNav', 'toast',
-      'syncGmailBtn', 'monthFilter', 'periodLabel', 'cardModalTitle', 'editDeleteBtn'
+      'syncGmailBtn', 'monthFilter', 'periodLabel', 'cardModalTitle', 'cardStmtDueInput',
+      'editDeleteBtn', 'editAmountInput', 'editAccountInput', 'editExcludeToggleBtn',
+      'addSpendBtn', 'addSpendModal', 'addSpendAmount', 'addSpendMerchant'
     ];
     for (const id of coreIds) {
       assert.match(html, new RegExp(`id="${id}"`), `Missing DOM element #${id} in index.html`);
