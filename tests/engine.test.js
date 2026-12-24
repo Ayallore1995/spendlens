@@ -44,6 +44,20 @@ describe('SpendEngine — Bank Email Parsing', () => {
     assert.match(tx.account, /HDFC credit 8821/i);
   });
 
+  it('parses HDFC "Thank you for using your Credit Card ... for Rs. 3,300.00" alert', () => {
+    const tx = SpendEngine.parseBankEmail({
+      subject: 'Alert: Update on your HDFC Bank Credit Card',
+      from: 'alerts@hdfcbank.net',
+      date: '2026-12-23T14:00:00Z',
+      body: 'Dear Cardmember, Thank you for using your HDFC Bank Credit Card ending 6621 for Rs. 3,300.00 at TEST MERCHANT on 23-12-2026.'
+    });
+    assert.ok(tx);
+    assert.equal(tx.bank, 'HDFC');
+    assert.equal(tx.amount, 3300);
+    assert.equal(tx.drcr, 'DR');
+    assert.match(tx.account, /HDFC credit 6621/i);
+  });
+
   it('parses HSBC credit card spend', () => {
     const tx = SpendEngine.parseBankEmail({
       subject: 'HSBC Credit Card Transaction Alert',

@@ -1035,15 +1035,16 @@ const SpendEngine = (() => {
     }
 
     // 3. Must contain a real transaction action word
-    const hasTxVerb = /(debited|debit intimation|credit intimation|spent|paid|deducted|used at|used for a transaction|purchase of|transaction of|txn of|credited|received|refund of|payment of|withdrawn|is approved)/i.test(lower);
+    const hasTxVerb = /(debited|debit intimation|credit intimation|spent|paid|deducted|used at|used for a transaction|for using|charged|has been made|purchase of|transaction of|txn of|credited|received|refund of|payment of|withdrawn|is approved)/i.test(lower);
     if (!hasTxVerb) return null;
 
     // 4. Extract amount directly next to a transaction verb (avoids grabbing Available Limit / Balance!)
     const NUM = '([0-9]{1,3}(?:,[0-9]{2,3})+(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)';
     const CUR = '(?:INR|Rs\\.?|₹)';
     const verbAmountPatterns = [
-      new RegExp(`(?:debited|spent|paid|deducted|credited|received|withdrawn|refund(?:ed)?|transaction|txn|purchase|payment)\\s+(?:by|for|of|with)?\\s*${CUR}\\s*${NUM}`, 'i'),
-      new RegExp(`${CUR}\\s*${NUM}\\s*(?:has been|was|is)?\\s*(?:successfully\\s+)?(?:debited|spent|paid|deducted|credited|received|withdrawn|used|transferred)`, 'i'),
+      new RegExp(`(?:debited|spent|paid|deducted|credited|received|withdrawn|charged|refund(?:ed)?|transaction|txn|purchase|payment)\\s+(?:by|for|of|with)?\\s*${CUR}\\s*${NUM}`, 'i'),
+      new RegExp(`(?:using\\s+(?:your\\s+)?[a-z0-9\\s*]{2,45}?)\\s+for\\s+${CUR}\\s*${NUM}`, 'i'),
+      new RegExp(`${CUR}\\s*${NUM}\\s*(?:has been|was|is)?\\s*(?:successfully\\s+)?(?:debited|spent|paid|deducted|credited|received|withdrawn|used|transferred|charged)`, 'i'),
       new RegExp(`(?:amount|total paid|order total)\\s*[:\\-]?\\s*${CUR}\\s*${NUM}`, 'i')
     ];
 

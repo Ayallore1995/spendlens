@@ -1854,13 +1854,31 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
   });
 }
 
-function syncCardPaidToCalendar(accountKey, action) {
+async function syncCardPaidToCalendar(accountKey, action, label) {
   const { url, token } = state.syncConfig || {};
-  const last4 = (accountKey || '').match(/(\d{4})\s*$/)?.[1];
-  if (!url || !token || !last4) return;
-  const sep = url.includes('?') ? '&' : '?';
-  const reqUrl = `${url}${sep}action=${encodeURIComponent(action)}&last4=${encodeURIComponent(last4)}&token=${encodeURIComponent(token)}`;
-  fetch(reqUrl, { method: 'GET' }).catch(() => {});
+  const last4 = (accountKey || '').match(/(\d{4,5})\s*$/)?.[1];
+  if (!url || !token || !last4) {
+    showToast(`${label} saved locally (add Sync URL/Token to sync Calendar)`);
+    return;
+  }
+  try {
+    const sep = url.includes('?') ? '&' : '?';
+    const reqUrl = `${url}${sep}action=${encodeURIComponent(action)}&last4=${encodeURIComponent(last4)}&token=${encodeURIComponent(token)}`;
+    const resp = await fetch(reqUrl, { method: 'GET' });
+    const data = await resp.json();
+    if (data && data.ok) {
+      if (action === 'mark_paid') {
+        const n = Number(data.removed) || 0;
+        showToast(`${label} ✓${n > 0 ? ` — cleared ${n} Calendar reminder${n === 1 ? '' : 's'}` : ' — Calendar synced'}`);
+      } else {
+        showToast(`${label} — Calendar reminders re-enabled`);
+      }
+    } else {
+      showToast(`${label} locally — Calendar error: ${data?.error || 'redeploy gmail_sync.gs'}`);
+    }
+  } catch (e) {
+    showToast(`${label} locally — couldn't reach Calendar script`);
+  }
 }
 
 function markCardPaid(accountKey, cycleKey) {
@@ -1871,8 +1889,7 @@ function markCardPaid(accountKey, cycleKey) {
   saveState();
   renderAll();
   scheduleAndCheckCardAlerts();
-  syncCardPaidToCalendar(key, 'mark_paid');
-  showToast(`Marked ${cfg.nickname || accountKey} Paid ✓ (Calendar cleared)`);
+  syncCardPaidToCalendar(key, 'mark_paid', `Marked ${cfg.nickname || accountKey} Paid`);
 }
 
 function unmarkCardPaid(accountKey, cycleKey = '') {
@@ -1884,8 +1901,7 @@ function unmarkCardPaid(accountKey, cycleKey = '') {
   saveState();
   renderAll();
   scheduleAndCheckCardAlerts();
-  syncCardPaidToCalendar(key, 'unmark_paid');
-  showToast(`Marked ${cfg.nickname || accountKey} Not Paid`);
+  syncCardPaidToCalendar(key, 'unmark_paid', `Marked ${cfg.nickname || accountKey} Not Paid`);
 }
 
 function hideCardFromSection(accountKey) {

@@ -189,16 +189,41 @@ function fetchEmailsPage({ daysBack = 14, afterDate = '', beforeDate = '', pageT
   return { items, nextPageToken: res.nextPageToken || '' };
 }
 
+function isCardTagMatch(desc, targetLast4) {
+  if (!desc || !targetLast4) return false;
+  const m = desc.match(/\[SpendLens:CC:(\d{2,5})\]/);
+  if (!m) return false;
+  const tagDigits = m[1];
+  return tagDigits === targetLast4 || tagDigits.endsWith(targetLast4) || targetLast4.endsWith(tagDigits);
+}
+
+function isManualPaidForCard(props, last4) {
+  if (!last4) return false;
+  const directTs = Number(props.getProperty(`manual_paid_${last4}`) || 0);
+  if (directTs > 0 && ((Date.now() - directTs) / 86400000) <= 25) return true;
+  // Also match 2-digit Axis mask (e.g. '53') against stored 4-digit key ('manual_paid_0533')
+  const all = props.getProperties();
+  for (const k of Object.keys(all)) {
+    if (!k.startsWith('manual_paid_')) continue;
+    const stored = k.slice('manual_paid_'.length);
+    if (!stored) continue;
+    if (stored.endsWith(last4) || last4.endsWith(stored)) {
+      const ts = Number(all[k] || 0);
+      if (ts > 0 && ((Date.now() - ts) / 86400000) <= 25) return true;
+    }
+  }
+  return false;
+}
+
 function clearCalendarRemindersForCard(last4) {
   if (!last4) return 0;
   const cal = CalendarApp.getDefaultCalendar();
   const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 14);
-  const tag = `[SpendLens:CC:${last4}]`;
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 35);
   let removed = 0;
   for (const ev of cal.getEvents(start, end)) {
-    if ((ev.getDescription() || '').includes(tag)) {
+    if (isCardTagMatch(ev.getDescription() || '', last4)) {
       ev.deleteEvent();
       removed++;
     }
@@ -332,8 +357,7 @@ function checkCreditCardBillsForCalendar() {
     const tag = `[SpendLens:CC:${last4}]`;
     const dueStr = Utilities.formatDate(c.dueDt, 'Asia/Kolkata', 'dd MMM');
     const daysLeft = Math.round((c.dueDt - today) / 86400000);
-    const manualPaidTs = Number(props.getProperty(`manual_paid_${last4}`) || 0);
-    const isManualPaid = manualPaidTs > 0 && ((Date.now() - manualPaidTs) / 86400000) <= 25;
+    const isManualPaid = isManualPaidForCard(props, last4);
     const isPaid = isManualPaid || paidCards.has(last4) || (c.dueNum > 0 && paidAmounts.has(c.dueNum));
 
     // If paid, clean up today's/upcoming unpaid reminders for this card
