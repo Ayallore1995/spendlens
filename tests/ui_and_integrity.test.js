@@ -103,6 +103,7 @@ describe('CC Paid/Not Paid & Gmail Apps Script Contract', () => {
     assert.match(gs, /clearCalendarRemindersForCard/);
     assert.match(gs, /isCardTagMatch/);
     assert.match(gs, /isManualPaidForCard/);
+    assert.match(gs, /cleanupPastCalendarReminders/);
     assert.match(gs, /bobfinancial/);
     assert.match(gs, /bankofbaroda/);
     assert.match(gs, /cred\.club/);

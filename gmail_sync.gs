@@ -219,7 +219,7 @@ function clearCalendarRemindersForCard(last4) {
   if (!last4) return 0;
   const cal = CalendarApp.getDefaultCalendar();
   const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 90);
   const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 35);
   let removed = 0;
   for (const ev of cal.getEvents(start, end)) {
@@ -228,6 +228,25 @@ function clearCalendarRemindersForCard(last4) {
       removed++;
     }
   }
+  return removed;
+}
+
+// Deletes all past [SpendLens:CC:*] events older than keepDays (default: 2 days ago, up to 365 days back)
+function cleanupPastCalendarReminders(keepDays) {
+  const days = typeof keepDays === 'number' ? keepDays : 2;
+  const cal = CalendarApp.getDefaultCalendar();
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 365);
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days);
+  if (end <= start) return 0;
+  let removed = 0;
+  for (const ev of cal.getEvents(start, end)) {
+    if ((ev.getDescription() || '').includes('[SpendLens:CC:')) {
+      ev.deleteEvent();
+      removed++;
+    }
+  }
+  Logger.log(`Cleaned up ${removed} past SpendLens Calendar reminder(s).`);
   return removed;
 }
 
@@ -398,5 +417,6 @@ function checkCreditCardBillsForCalendar() {
       }
     }
   }
+  cleanupPastCalendarReminders(2);
   Logger.log(`Checked ${Object.keys(seenCards).length} credit card bills for Calendar reminders.`);
 }
