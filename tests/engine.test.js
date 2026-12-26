@@ -89,6 +89,19 @@ describe('SpendEngine — Bank Email Parsing', () => {
     assert.equal(cls.category, 'RESTAURANTS & DINING');
   });
 
+  it('parses a threaded/reply HDFC ₹3,300 email using its own amount rather than a quoted earlier transaction', () => {
+    const tx = SpendEngine.parseBankEmail({
+      subject: 'Re: Alert: Update on your HDFC Bank Credit Card',
+      from: 'alerts@hdfcbank.net',
+      date: '2026-12-23T18:10:00Z',
+      body: 'Dear Cardmember, Rs. 3,300.00 has been spent on your HDFC Bank Credit Card ending 6621 at TEST MERCHANT on 23-12-2026.\n\nOn Wed, Dec 23, 2026 at 10:00 AM HDFC Bank wrote:\n> Dear Cardmember, Rs. 1,200.00 has been spent on your HDFC Bank Credit Card ending 6621 at EARLIER STORE.'
+    });
+    assert.ok(tx);
+    assert.equal(tx.bank, 'HDFC');
+    assert.equal(tx.amount, 3300);
+    assert.equal(tx.drcr, 'DR');
+  });
+
   it('parses HSBC credit card spend', () => {
     const tx = SpendEngine.parseBankEmail({
       subject: 'HSBC Credit Card Transaction Alert',

@@ -620,7 +620,13 @@ const SpendEngine = (() => {
   // Supports: HDFC, ICICI, SBI, Axis, DCB, BoB, AU, HSBC, Amazon Pay, Swiggy Money
   // =========================================================================
   function parseBankEmail({ subject = '', from = '', date = '', body = '' }) {
-    const fullText = `${subject}\n${body}`.replace(/\r/g, ' ');
+    // Strip quoted email thread history on replies so we parse THIS message's amount/merchant, not the earlier quoted one
+    let cleanMsgBody = String(body || '').replace(/\r/g, ' ');
+    const quoteSplit = cleanMsgBody.split(/(?:\n\s*On\s+.{5,120}\s+wrote:\s*|\n\s*-{3,}\s*Original Message\s*-{3,}|\n\s*-{3,}\s*Forwarded message\s*-{3,}|\n\s*From:\s+[^\n]+\s+Sent:\s+)/i);
+    if (quoteSplit.length > 1 && quoteSplit[0].trim().length >= 20) {
+      cleanMsgBody = quoteSplit[0];
+    }
+    const fullText = `${subject}\n${cleanMsgBody}`;
     const lower = fullText.toLowerCase();
     const subjLower = subject.toLowerCase();
     const fromLower = from.toLowerCase();
