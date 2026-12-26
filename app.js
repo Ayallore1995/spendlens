@@ -255,6 +255,7 @@ async function loadState() {
       state.creditCards = parsed.creditCards || {};
       state.hiddenCards = Array.isArray(parsed.hiddenCards) ? parsed.hiddenCards : [];
       state.deletedTxIds = Array.isArray(parsed.deletedTxIds) ? parsed.deletedTxIds : [];
+      state.syncSkippedLog = Array.isArray(parsed.syncSkippedLog) ? parsed.syncSkippedLog.slice(0, 20) : [];
       state.categoryColors = parsed.categoryColors || {};
       state.syncConfig = { url: DEFAULT_SYNC_URL, token: '', days: 14, autoSync: false, lastSyncedAt: '', ...(parsed.syncConfig || {}) };
       if (!state.syncConfig.url) state.syncConfig.url = DEFAULT_SYNC_URL;
@@ -262,7 +263,9 @@ async function loadState() {
   } catch (e) {
     console.error('Failed to load state:', e);
   }
+  if (!Array.isArray(state.syncSkippedLog)) state.syncSkippedLog = [];
   populateSyncConfigUI();
+  renderSyncSkippedUI();
   reclassifyAndRender();
   if (state.syncConfig.autoSync && state.syncConfig.url && state.syncConfig.token) {
     const lastMs = Date.parse(state.syncConfig.lastSyncedAt || '') || 0;
@@ -283,6 +286,7 @@ function saveState() {
     creditCards: state.creditCards,
     hiddenCards: state.hiddenCards,
     deletedTxIds: state.deletedTxIds || [],
+    syncSkippedLog: (state.syncSkippedLog || []).slice(0, 20),
     categoryColors: state.categoryColors,
     syncConfig: state.syncConfig
   };
@@ -291,6 +295,21 @@ function saveState() {
     console.error('IndexedDB save failed:', e);
     showToast(`Storage warning: ${e?.message || e}`);
   });
+}
+
+function renderSyncSkippedUI() {
+  const el = document.getElementById('syncSkippedList');
+  if (!el) return;
+  const list = state.syncSkippedLog || [];
+  if (!list.length) {
+    el.textContent = 'No skipped emails recorded yet.';
+    return;
+  }
+  el.innerHTML = list.map(s =>
+    `<div style="padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06);">` +
+    `<strong style="color:var(--amber);">[${escapeHtml(s.reason)}]</strong> ${escapeHtml(s.subject || '(no subject)')} ` +
+    `<span style="opacity:0.7;">(${escapeHtml((s.date || '').slice(0, 10))})</span></div>`
+  ).join('');
 }
 
 function populateSyncConfigUI() {
@@ -514,6 +533,7 @@ async function runLiveGmailSync(silent = false, resume = false) {
 
         const items = Array.isArray(data.items) ? data.items : [];
         const parsed = [];
+        const skippedBatch = [];
         let stmtUpdated = 0;
         for (const item of items) {
           if (absorbCreditCardStatement(item)) {
@@ -522,7 +542,15 @@ async function runLiveGmailSync(silent = false, resume = false) {
           }
           const p = SpendEngine.parseBankEmail(item);
           if (p) parsed.push(p);
-          else totalIgnored++;
+          else {
+            totalIgnored++;
+            const reason = SpendEngine.explainBankEmailSkip ? SpendEngine.explainBankEmailSkip(item) : 'ignored';
+            skippedBatch.push({ subject: String(item.subject || '').slice(0, 90), reason, date: item.date || '' });
+          }
+        }
+        if (skippedBatch.length) {
+          state.syncSkippedLog = [...skippedBatch, ...(state.syncSkippedLog || [])].slice(0, 20);
+          renderSyncSkippedUI();
         }
         const res = mergeRawTransactions(parsed);
         totalAdded += res.added;
@@ -1429,6 +1457,94 @@ function renderMerchantsLeaderboard() {
 // =========================================================================
 // Transactions Table Rendering
 // =========================================================================
+let bulkMode = false;
+const bulkSelectedIds = new Set();
+
+function updateBulkBarUI() {
+  const bar = document.getElementById('bulkActionBar');
+  const lbl = document.getElementById('bulkCountLabel');
+  const btn = document.getElementById('bulkToggleBtn');
+  if (btn) btn.classList.toggle('active', bulkMode);
+  if (!bar) return;
+  bar.style.display = bulkMode ? 'block' : 'none';
+  if (lbl) lbl.textContent = `${bulkSelectedIds.size} selected`;
+  const catSel = document.getElementById('bulkCategorySelect');
+  if (catSel && !catSel.options.length) {
+    catSel.innerHTML = SpendEngine.DEFAULT_CATEGORIES.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+  }
+}
+
+function toggleBulkMode(forceVal) {
+  bulkMode = typeof forceVal === 'boolean' ? forceVal : !bulkMode;
+  if (!bulkMode) bulkSelectedIds.clear();
+  updateBulkBarUI();
+  renderTransactions(lastScoped);
+}
+
+function toggleTxSelect(txId) {
+  if (bulkSelectedIds.has(txId)) bulkSelectedIds.delete(txId);
+  else bulkSelectedIds.add(txId);
+  updateBulkBarUI();
+  renderTransactions(lastScoped);
+}
+
+function bulkDeleteSelected() {
+  if (!bulkSelectedIds.size) return showToast('Select at least 1 transaction.');
+  const count = bulkSelectedIds.size;
+  if (!confirm(`Remove ${count} selected transaction(s)?\n\nThey won't return on future syncs.`)) return;
+  const ids = [...bulkSelectedIds];
+  const idSet = new Set(ids);
+  state.rawTransactions = state.rawTransactions.filter(t => !idSet.has(t.id));
+  state.transactions = state.transactions.filter(t => !idSet.has(t.id));
+  if (!Array.isArray(state.deletedTxIds)) state.deletedTxIds = [];
+  for (const id of ids) {
+    if (!state.deletedTxIds.includes(id)) state.deletedTxIds.push(id);
+  }
+  bulkSelectedIds.clear();
+  bulkMode = false;
+  updateBulkBarUI();
+  renderAll();
+  setTimeout(() => saveState(), 0);
+  showToast(`Removed ${count} transaction(s) ✓`);
+}
+
+function bulkExcludeSelected() {
+  if (!bulkSelectedIds.size) return showToast('Select at least 1 transaction.');
+  const count = bulkSelectedIds.size;
+  for (const raw of state.rawTransactions) {
+    if (bulkSelectedIds.has(raw.id)) {
+      raw.kind = 'excluded';
+      raw.manualOverride = true;
+      raw.kindReason = 'Excluded by user (bulk)';
+    }
+  }
+  bulkSelectedIds.clear();
+  bulkMode = false;
+  updateBulkBarUI();
+  reclassifyAndRender();
+  setTimeout(() => saveState(), 0);
+  showToast(`Excluded ${count} transaction(s) ✓`);
+}
+
+function bulkCategorizeSelected() {
+  if (!bulkSelectedIds.size) return showToast('Select at least 1 transaction.');
+  const cat = document.getElementById('bulkCategorySelect')?.value;
+  if (!cat) return;
+  const count = bulkSelectedIds.size;
+  for (const raw of state.rawTransactions) {
+    if (bulkSelectedIds.has(raw.id)) {
+      raw.category = cat;
+      raw.manualOverride = true;
+    }
+  }
+  bulkSelectedIds.clear();
+  bulkMode = false;
+  updateBulkBarUI();
+  reclassifyAndRender();
+  setTimeout(() => saveState(), 0);
+  showToast(`Updated ${count} transaction(s) to ${cat} ✓`);
+}
+
 function renderTransactions(scoped) {
   // Update dynamic filter dropdowns
   const catSel = document.getElementById('categoryFilter');
@@ -1498,15 +1614,22 @@ function renderTransactions(scoped) {
     const subNote = t.swiggyItems ? `🛍️ ${t.swiggyItems}` : (t.kindReason || t.note || '');
     const amtFormatted = `${t.drcr === 'CR' ? '+' : ''}${SpendEngine.fmtINR(t.amount)}`;
     const cColor = getCategoryColor(t.category);
+    const isSel = bulkSelectedIds.has(t.id);
+    const rowClick = bulkMode
+      ? `toggleTxSelect('${t.id}')`
+      : `if(document.body.classList.contains('mobile-view')) openEditModal('${t.id}')`;
+    const checkHtml = bulkMode
+      ? `<input type="checkbox" ${isSel ? 'checked' : ''} style="margin-right:6px;accent-color:var(--accent);" onclick="event.stopPropagation(); toggleTxSelect('${t.id}')" />`
+      : '';
     return `
-      <tr class="${t.countsAsSpend ? '' : 'excluded-row'} tx-row" style="border-left:4px solid ${cColor};" onclick="if(document.body.classList.contains('mobile-view')) openEditModal('${t.id}')">
+      <tr class="${t.countsAsSpend ? '' : 'excluded-row'} tx-row" style="border-left:4px solid ${isSel ? 'var(--accent)' : cColor};${isSel ? 'background:rgba(108,140,255,0.12);' : ''}" onclick="${rowClick}">
         <td class="desk-only" style="white-space:nowrap;border-left:3.5px solid ${cColor};">
-          <div>${t.date}</div>
+          <div>${checkHtml}${t.date}</div>
           <div style="font-size:11px;color:var(--muted);">${escapeHtml(t.timeDisplay)}</div>
         </td>
         <td class="mob-primary">
           <div class="mob-row1">
-            <div class="mob-merchant"><strong>${escapeHtml(t.place)}</strong></div>
+            <div class="mob-merchant">${checkHtml}<strong>${escapeHtml(t.place)}</strong></div>
             <span class="mob-amt ${t.drcr === 'CR' ? 'amt-cr' : ''}">${amtFormatted}</span>
           </div>
           <div class="mob-row2">
@@ -1612,23 +1735,7 @@ function shortDateLabel(d) {
 }
 
 function getBillingCycleRange(stmtDay, offset = 0) {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth();
-  if (!stmtDay || stmtDay < 1 || stmtDay > 31) {
-    if (offset === 0) return null;
-    const s = new Date(y, m + offset, 1);
-    const e = new Date(y, m + offset + 1, 0);
-    return { from: toIsoDate(s), to: toIsoDate(e), label: `${MONTH_NAMES[s.getMonth()]} ${s.getFullYear()}` };
-  }
-  const todayDay = now.getDate();
-  const baseM = (todayDay > stmtDay ? m : m - 1) + offset;
-  const lastStartM = new Date(y, baseM + 1, 0).getDate();
-  const start = new Date(y, baseM, Math.min(stmtDay, lastStartM) + 1);
-  const lastEndM = new Date(y, baseM + 2, 0).getDate();
-  const end = new Date(y, baseM + 1, Math.min(stmtDay, lastEndM));
-  const yrSuffix = end.getFullYear() !== y ? ` '${String(end.getFullYear()).slice(2)}` : '';
-  return { from: toIsoDate(start), to: toIsoDate(end), label: `${shortDateLabel(start)} – ${shortDateLabel(end)}${yrSuffix}` };
+  return SpendEngine.getBillingCycleRange(stmtDay, offset);
 }
 
 function getMilestoneRange(period, annivMonth = 1, stmtDay = null, offset = 0) {
@@ -1806,6 +1913,17 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
     const billCycleRange = (cfg.stmtDay && offset === 0 && inPostStmtWindow)
       ? getBillingCycleRange(cfg.stmtDay, -1)
       : cycleRange;
+    const billCycleTx = billCycleRange
+      ? allCardTx.filter(t => t.date >= billCycleRange.from && t.date <= billCycleRange.to)
+      : cycleTx;
+    const billCycleSpend = sumNetBilled(billCycleTx);
+    const payWin = billCycleRange ? SpendEngine.getBillPaymentWindow(billCycleRange, cfg.dueDay) : null;
+    const billPaidAmount = payWin
+      ? allCardTx
+          .filter(t => t.drcr === 'CR' && t.kind === 'cc_bill' && t.date >= payWin.from && t.date <= payWin.to)
+          .reduce((s, t) => s + t.amount, 0)
+      : paidAmount;
+    const effectivePaidAmount = Math.max(billPaidAmount, paidAmount);
     const billCycleKey = billCycleRange ? billCycleRange.from : (cycleRange ? cycleRange.from : new Date().toISOString().slice(0, 7));
     const billCycleLabel = billCycleRange
       ? billCycleRange.label
@@ -1813,8 +1931,8 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
     const cycleKey = billCycleKey;
     const markedPaidThisCycle = cfg.markedPaidCycle === billCycleKey;
     const markedUnpaidThisCycle = cfg.markedUnpaidCycle === billCycleKey;
-    const isPaid = markedPaidThisCycle || (!markedUnpaidThisCycle && paidAmount > 0);
-    const hasGeneratedUnpaidBill = !!(cfg.dueDay && statementGenerated && !isPaid && (billedSpend > 0 || (cfg.lastStatementDue || 0) > 0));
+    const isPaid = markedPaidThisCycle || (!markedUnpaidThisCycle && effectivePaidAmount > 0);
+    const hasGeneratedUnpaidBill = !!(cfg.dueDay && statementGenerated && !isPaid && (billCycleSpend > 0 || billedSpend > 0 || (cfg.lastStatementDue || 0) > 0));
 
     return {
       account,
@@ -1830,6 +1948,7 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
       cycleKey,
       billCycleKey,
       billCycleLabel,
+      billCycleSpend,
       statementGenerated,
       hasGeneratedUnpaidBill,
       cycleLabel: cycleRange ? cycleRange.label : (document.getElementById('periodLabel')?.textContent || 'Selected Period'),
@@ -1930,6 +2049,15 @@ function hideCardFromSection(accountKey) {
   renderAll();
   setTimeout(() => saveState(), 0);
   showToast(`Hidden •••• ${last4} from Cards ✓`);
+}
+
+function restoreHiddenCards() {
+  const n = (state.hiddenCards || []).length;
+  if (!n) return showToast('No hidden cards.');
+  state.hiddenCards = [];
+  renderAll();
+  setTimeout(() => saveState(), 0);
+  showToast(`Restored ${n} hidden card${n === 1 ? '' : 's'} ✓`);
 }
 
 function openCardModal(accountKey = '') {
@@ -2104,19 +2232,32 @@ function renderWallets(a) {
       } else {
         rightMeta = c.stmtDay ? c.cycleLabel : `${c.txCount} txn(s)`;
       }
+      const restoreBtn = document.getElementById('restoreHiddenCardsBtn');
+      if (restoreBtn) {
+        const hn = (state.hiddenCards || []).length;
+        restoreBtn.style.display = hn > 0 ? 'inline-flex' : 'none';
+        restoreBtn.textContent = `👁️ Restore (${hn})`;
+      }
       const billTag = c.billCycleLabel && c.billCycleLabel !== c.cycleLabel ? ` for ${escapeHtml(c.billCycleLabel)}` : ` for ${escapeHtml(c.cycleLabel)}`;
+      const stmtDiff = (c.lastStatementDue > 0 && c.billCycleSpend > 0) ? Math.round(c.lastStatementDue - c.billCycleSpend) : 0;
+      const stmtDiffHtml = (!c.paidThisPeriod && Math.abs(stmtDiff) > 10)
+        ? ` • <span style="color:var(--amber);font-weight:600;" title="Parsed cycle spend ${fmt(c.billCycleSpend)} vs statement due ${fmt(c.lastStatementDue)}">⚠️ ${fmt(Math.abs(stmtDiff))} diff vs stmt</span>`
+        : '';
+      const paidStmtNote = (c.paidThisPeriod && c.lastStatementDue > 0)
+        ? ` <span style="opacity:0.65;">(Last stmt ${fmt(c.lastStatementDue)} paid)</span>`
+        : '';
       if (ccPeriodOffset < 0) {
         footLeft = `${escapeHtml(c.cycleLabel)} • ${c.txCount} txn(s)${c.paidThisPeriod ? ` • <span style="color:var(--green);font-weight:600;">Paid${billTag} ✓</span>` : ''}`;
       } else if (c.paidThisPeriod) {
-        footLeft = `<span style="color:var(--green);font-weight:600;">Paid${billTag} ✓</span>${c.billCycleLabel !== c.cycleLabel ? ` • Now: ${escapeHtml(c.cycleLabel)}` : ''}`;
+        footLeft = `<span style="color:var(--green);font-weight:600;">Paid${billTag} ✓</span>${paidStmtNote}${c.billCycleLabel !== c.cycleLabel ? ` • Now: ${escapeHtml(c.cycleLabel)}` : ''}`;
       } else if (c.hasGeneratedUnpaidBill) {
         const forLbl = c.billCycleLabel ? ` • Bill: ${escapeHtml(c.billCycleLabel)}` : '';
         if (c.daysUntilDue <= 2) {
-          footLeft = `<span style="color:var(--red);font-weight:600;">Due ${c.daysUntilDue === 0 ? 'TODAY' : c.daysUntilDue === 1 ? 'TOMORROW' : `in ${c.daysUntilDue}d`} (${ordinal(c.dueDay)})</span>${forLbl}`;
+          footLeft = `<span style="color:var(--red);font-weight:600;">Due ${c.daysUntilDue === 0 ? 'TODAY' : c.daysUntilDue === 1 ? 'TOMORROW' : `in ${c.daysUntilDue}d`} (${ordinal(c.dueDay)})</span>${forLbl}${stmtDiffHtml}`;
         } else if (c.daysUntilDue <= 5) {
-          footLeft = `<span style="color:var(--amber);font-weight:600;">Due in ${c.daysUntilDue}d (${ordinal(c.dueDay)})</span>${forLbl}`;
+          footLeft = `<span style="color:var(--amber);font-weight:600;">Due in ${c.daysUntilDue}d (${ordinal(c.dueDay)})</span>${forLbl}${stmtDiffHtml}`;
         } else {
-          footLeft = `Due ${ordinal(c.dueDay)} (in ${c.daysUntilDue}d)${c.lastStatementDue > 0 ? ` • Stmt ${fmt(c.lastStatementDue)}` : ''}${forLbl}`;
+          footLeft = `Due ${ordinal(c.dueDay)} (in ${c.daysUntilDue}d)${c.lastStatementDue > 0 ? ` • Stmt ${fmt(c.lastStatementDue)}` : ''}${forLbl}${stmtDiffHtml}`;
         }
       } else {
         footLeft = `${escapeHtml(c.cycleLabel)}${c.stmtDay ? ` • Bill gen ${ordinal(c.stmtDay)}` : ''}`;
@@ -3280,6 +3421,7 @@ document.addEventListener('DOMContentLoaded', () => {
       wallets: state.wallets,
       creditCards: state.creditCards,
       hiddenCards: state.hiddenCards,
+      deletedTxIds: state.deletedTxIds || [],
       categoryColors: state.categoryColors
     };
     const jsonStr = JSON.stringify(safeBackup); // compact JSON saves ~50% size

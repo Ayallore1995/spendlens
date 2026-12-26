@@ -2589,6 +2589,94 @@ const SpendEngine = (() => {
     return out;
   }
 
+  // Centralized Indian bank detector (single source of truth for spend alerts & statements)
+  function detectBankFromEmail(fromLower = '', lower = '') {
+    if (/hdfc/i.test(fromLower) || /hdfc bank/i.test(lower)) return 'HDFC';
+    if (/icici/i.test(fromLower) || /icici bank/i.test(lower)) return 'ICICI';
+    if (/sbi|sbicard/i.test(fromLower) || /state bank|sbi card/i.test(lower)) return 'SBI';
+    if (/axis/i.test(fromLower) || /axis bank/i.test(lower)) return 'Axis';
+    if (/dcb/i.test(fromLower) || /dcb bank/i.test(lower)) return 'DCB';
+    if (/bankofbaroda|bobfinancial|bobcard/i.test(fromLower) || /bank of baroda|bob card|bobcard/i.test(lower)) return 'BOB';
+    if (/aubank|au\.bank\.in/i.test(fromLower) || /au small finance|au bank/i.test(lower)) return 'AU';
+    if (/hsbc/i.test(fromLower) || /hsbc/i.test(lower)) return 'HSBC';
+    return '';
+  }
+
+  // Strictly linear card suffix extractor (handles 4514********0533, XXXX 0533, and 2-digit Axis XX53)
+  function extractCardSuffix(fullText = '') {
+    const m4 = String(fullText).match(/(?:card|bobcard|ending(?:\s+in|\s+with)?|[xX*]{2,})\s*(?:no\.?\s*)?(?:\d{4,6})?[xX*\s]{0,30}(\d{4})\b/i);
+    if (m4) return { digits: m4[1], isTwoDigit: false };
+    const m2 = String(fullText).match(/[xX*]{2,}\s{0,6}(\d{2})\b/);
+    if (m2) return { digits: m2[1], isTwoDigit: true };
+    return null;
+  }
+
+  // Diagnostic helper explaining why a bank email was ignored by parseBankEmail
+  function explainBankEmailSkip({ subject = '', from = '', body = '' } = {}) {
+    const fullText = `${subject}\n${body}`.replace(/\r/g, ' ');
+    const lower = fullText.toLowerCase();
+    const subjLower = subject.toLowerCase();
+    const fromLower = from.toLowerCase();
+    if (/(mailers[\.@]|offers[\.@]|marketing[\.@]|newsletter|promo@|promotions@|custcomm\.|connect\.|information@)/i.test(fromLower)) {
+      return 'promo sender';
+    }
+    if (/(otp|one time password|verification code|statement|e-statement|newsletter|pre-approved|loan|smartemi|credit limit|limit increase|minimum amount due|total amount due|bill is generated|bill due|payment due|payment reminder|reward points|cashback offer|wishlist savings|offers for|kyc|auto-pay mandate|e-mandate|standing instruction|login alert|password|important information|important update|important notice|revision in|changes to|terms and conditions|most important terms|mitc|schedule of charges|lounge access|milestone benefit|welcome benefit|feature update|exclusive invite|travel with crew|life cover|lowered rate|is ready to be credited|one tap\s*=|celebrate bigger|festive season|festive offer|limited period offer|instant discount|no cost emi|convert to emi|special offer)/i.test(subjLower)) {
+      return 'statement/promo subject';
+    }
+    if (/(has failed|payment failed|transaction failed|declined|pre-approved loan|personal loan up to|loan on credit card|credit limit enhancement|minimum amount due|total amount due|statement for the period|download your statement|is below inr|eligible for conversion|eligible loan amount|is ready to be credited to your)/i.test(lower)) {
+      return 'failed/promo body';
+    }
+    if (!/(debited|debit intimation|credit intimation|spent|paid|deducted|used at|used for a transaction|for using|charged|has been made|purchase of|transaction of|txn of|credited|received|refund(?:ed| of)?|revers(?:ed|al)|payment of|withdrawn|is approved)/i.test(lower)) {
+      return 'no transaction verb';
+    }
+    if (!/(?:INR|Rs\.?|₹)\s*[0-9]/i.test(fullText)) {
+      return 'no rupee amount';
+    }
+    return 'unmatched template';
+  }
+
+  // Pure testable billing-cycle range math (shared with app.js and Node tests)
+  const _MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function _toIso(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  function _shortLbl(d) {
+    return `${d.getDate()} ${_MONTHS_SHORT[d.getMonth()]}`;
+  }
+  function getBillingCycleRange(stmtDay, offset = 0, nowDate = null) {
+    const now = nowDate || new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth();
+    if (!stmtDay || stmtDay < 1 || stmtDay > 31) {
+      if (offset === 0) return null;
+      const s = new Date(y, m + offset, 1);
+      const e = new Date(y, m + offset + 1, 0);
+      return { from: _toIso(s), to: _toIso(e), label: `${_MONTHS_SHORT[s.getMonth()]} ${s.getFullYear()}` };
+    }
+    const todayDay = now.getDate();
+    const baseM = (todayDay > stmtDay ? m : m - 1) + offset;
+    const lastStartM = new Date(y, baseM + 1, 0).getDate();
+    const start = new Date(y, baseM, Math.min(stmtDay, lastStartM) + 1);
+    const lastEndM = new Date(y, baseM + 2, 0).getDate();
+    const end = new Date(y, baseM + 1, Math.min(stmtDay, lastEndM));
+    const yrSuffix = end.getFullYear() !== y ? ` '${String(end.getFullYear()).slice(2)}` : '';
+    return { from: _toIso(start), to: _toIso(end), label: `${_shortLbl(start)} – ${_shortLbl(end)}${yrSuffix}` };
+  }
+
+  // Returns the payment date window [from, to] for a closed statement cycle (billCycle.to -> +28 days)
+  function getBillPaymentWindow(billCycleRange, dueDay = null) {
+    if (!billCycleRange || !billCycleRange.to) return null;
+    const endDt = new Date(billCycleRange.to + 'T00:00:00');
+    if (isNaN(endDt.getTime())) return null;
+    const payFrom = new Date(endDt.getTime() + 86400000); // day after statement closes
+    let payTo = new Date(endDt.getTime() + 28 * 86400000);
+    if (dueDay && dueDay >= 1 && dueDay <= 31) {
+      const candidate = new Date(endDt.getFullYear(), endDt.getMonth() + (dueDay <= endDt.getDate() ? 1 : 0), Math.min(dueDay, 28) + 6);
+      if (candidate > payFrom) payTo = candidate;
+    }
+    return { from: _toIso(payFrom), to: _toIso(payTo) };
+  }
+
   return {
     DEFAULT_CATEGORIES,
     DEFAULT_WALLETS,
@@ -2597,6 +2685,11 @@ const SpendEngine = (() => {
     normalizeMerchantKey,
     cleanMerchantDisplayName,
     isGenericAlertPlace,
+    detectBankFromEmail,
+    extractCardSuffix,
+    explainBankEmailSkip,
+    getBillingCycleRange,
+    getBillPaymentWindow,
     parseAxioCSV,
     parseAmazonOrderCSV,
     parseBankEmail,

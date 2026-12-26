@@ -48,7 +48,8 @@ describe('UI DOM & Inline Handler Contract', () => {
       'creditCardsGrid', 'walletGrid', 'bottomNav', 'toast',
       'syncGmailBtn', 'monthFilter', 'periodLabel', 'cardModalTitle', 'cardStmtDueInput',
       'editDeleteBtn', 'editAmountInput', 'editAccountInput', 'editDateInput', 'editTimeInput', 'editExcludeToggleBtn',
-      'addSpendBtn', 'addSpendModal', 'addSpendAmount', 'addSpendDate', 'addSpendTime', 'addSpendMerchant'
+      'addSpendBtn', 'addSpendModal', 'addSpendAmount', 'addSpendDate', 'addSpendTime', 'addSpendMerchant',
+      'bulkToggleBtn', 'bulkActionBar', 'restoreHiddenCardsBtn', 'syncSkippedList'
     ];
     for (const id of coreIds) {
       assert.match(html, new RegExp(`id="${id}"`), `Missing DOM element #${id} in index.html`);

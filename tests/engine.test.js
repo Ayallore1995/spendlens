@@ -295,3 +295,39 @@ describe('SpendEngine — Axio CSV & Analytics / Wallet Ledger', () => {
     assert.equal(swiggy.liveBalance, 350);
   });
 });
+
+describe('SpendEngine — Shared Helpers & Billing-Cycle Math', () => {
+  it('computes exact billing cycle range before and after statement day', () => {
+    // On Dec 26 with stmtDay 15 -> current unbilled is Dec 16 – Jan 15, previous closed bill is Nov 16 – Dec 15
+    const now = new Date(2026, 11, 26); // Dec 26, 2026
+    const cur = SpendEngine.getBillingCycleRange(15, 0, now);
+    const prev = SpendEngine.getBillingCycleRange(15, -1, now);
+    assert.equal(cur.from, '2026-12-16');
+    assert.equal(cur.to, '2027-01-15');
+    assert.equal(prev.from, '2026-11-16');
+    assert.equal(prev.to, '2026-12-15');
+    assert.equal(prev.label, '16 Nov – 15 Dec');
+  });
+
+  it('computes payment window covering post-statement payments', () => {
+    const billCycle = { from: '2026-11-16', to: '2026-12-15', label: '16 Nov – 15 Dec' };
+    const win = SpendEngine.getBillPaymentWindow(billCycle, 4);
+    assert.equal(win.from, '2026-12-16');
+    assert.equal(win.to, '2027-01-10');
+  });
+
+  it('centralized detectBankFromEmail & extractCardSuffix handle masks linearly', () => {
+    assert.equal(SpendEngine.detectBankFromEmail('alerts@hdfcbank.net', ''), 'HDFC');
+    assert.equal(SpendEngine.detectBankFromEmail('statements@bobfinancial.com', ''), 'BOB');
+    assert.deepEqual(SpendEngine.extractCardSuffix('Card No. 4514********0533'), { digits: '0533', isTwoDigit: false });
+    assert.deepEqual(SpendEngine.extractCardSuffix('Ending XX53'), { digits: '53', isTwoDigit: true });
+    assert.equal(SpendEngine.extractCardSuffix('card ' + '*'.repeat(100) + ' none'), null);
+  });
+
+  it('explainBankEmailSkip returns clear diagnostic reasons', () => {
+    assert.equal(SpendEngine.explainBankEmailSkip({ subject: 'Your OTP is 1234', from: 'alerts@hdfcbank.net', body: '' }), 'statement/promo subject');
+    assert.equal(SpendEngine.explainBankEmailSkip({ subject: 'Hello', from: 'offers@axisbank.com', body: '' }), 'promo sender');
+    assert.equal(SpendEngine.explainBankEmailSkip({ subject: 'Alert', from: 'alerts@hdfcbank.net', body: 'Welcome to HDFC' }), 'no transaction verb');
+    assert.equal(SpendEngine.explainBankEmailSkip({ subject: 'Alert', from: 'alerts@hdfcbank.net', body: 'Your card was debited.' }), 'no rupee amount');
+  });
+});

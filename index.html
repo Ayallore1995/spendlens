@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" href="icon-192.png" />
   <title>SpendLens — Personal Spend & Wallet Tracker</title>
-  <link rel="stylesheet" href="styles.css?v=89" />
+  <link rel="stylesheet" href="styles.css?v=90" />
 </head>
 <body>
   <div class="app-shell">
@@ -183,6 +183,19 @@
         <button class="chip" data-chip="UNSURE" id="unsureChipBtn">🤔 Unsure</button>
         <button class="chip" data-chip="UNDER_500">Under ₹500</button>
         <button class="chip" data-chip="EXCLUDED">Excluded</button>
+        <button class="chip" type="button" id="bulkToggleBtn" onclick="toggleBulkMode()">☑️ Select</button>
+      </div>
+      <div id="bulkActionBar" class="card tight-card" style="display:none;margin-bottom:10px;border-color:var(--accent);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+          <strong id="bulkCountLabel" style="font-size:12.5px;">0 selected</strong>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+            <select id="bulkCategorySelect" class="input" style="font-size:11.5px;padding:4px 6px;"></select>
+            <button class="btn btn-sm" type="button" onclick="bulkCategorizeSelected()">Set Cat</button>
+            <button class="btn btn-sm" type="button" style="color:var(--amber);" onclick="bulkExcludeSelected()">🚫 Exclude</button>
+            <button class="btn btn-sm" type="button" style="color:var(--red);" onclick="bulkDeleteSelected()">🗑️ Remove</button>
+            <button class="btn btn-sm" type="button" onclick="toggleBulkMode(false)">Cancel</button>
+          </div>
+        </div>
       </div>
       <div class="filter-bar" id="txFilterDrawer">
         <select id="kindFilter">
@@ -248,7 +261,10 @@
       <div class="card tight-card" style="margin-bottom:12px;">
         <div class="section-title" style="margin-bottom:8px;">
           <span>💳 Credit Cards</span>
-          <button class="btn btn-sm btn-primary" id="addCardBtn">+ Add Card</button>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button class="btn btn-sm" type="button" id="restoreHiddenCardsBtn" style="display:none;" onclick="restoreHiddenCards()">👁️ Restore Hidden</button>
+            <button class="btn btn-sm btn-primary" id="addCardBtn">+ Add Card</button>
+          </div>
         </div>
         <div class="cc-mode-pills" id="ccModePills">
           <button class="cc-pill active" data-cc-mode="cycle">Billing Cycle</button>
@@ -545,6 +561,10 @@
           </div>
           <div class="bar-track"><div class="bar-fill" id="syncProgressBar" style="width:0%;"></div></div>
         </div>
+        <details id="syncSkippedDetails" style="margin-top:10px;">
+          <summary style="cursor:pointer;font-size:12px;color:var(--muted);">🔍 Skipped Emails Diagnostics (last 20)</summary>
+          <div id="syncSkippedList" style="margin-top:8px;font-size:11.5px;color:var(--muted);max-height:220px;overflow-y:auto;">No skipped emails recorded yet.</div>
+        </details>
         <details id="syncLogDetails" style="margin-top:12px;">
           <summary style="font-size:12.5px;color:var(--muted);cursor:pointer;display:flex;justify-content:space-between;align-items:center;">
             <span>🔍 Sync Diagnostics Log (<span id="syncLogCount">0</span>)</span>
@@ -985,8 +1005,8 @@
     </button>
   </nav>
 
-  <script src="engine.js?v=89"></script>
-  <script src="app.js?v=89"></script>
+  <script src="engine.js?v=90"></script>
+  <script src="app.js?v=90"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
