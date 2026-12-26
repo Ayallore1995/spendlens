@@ -13,7 +13,7 @@ function buildQuery(daysBack, afterDate, beforeDate) {
   return [
     '(',
     '  (from:(bank.in OR hdfcbank OR icicibank OR sbi OR sbicard OR axisbank OR dcbbank OR bankofbaroda OR bobfinancial OR bobcard OR aubank OR hsbc OR amazonpay)',
-    '   (debited OR debit OR intimation OR spent OR paid OR credited OR "transaction alert" OR "Rs." OR "INR" OR "Amazon Pay")',
+    '   (debited OR debit OR intimation OR spent OR paid OR credited OR reversal OR reversed OR refund OR "transaction alert" OR "Rs." OR "INR" OR "Amazon Pay")',
     '   -from:(mailers OR offers OR marketing OR promo)',
     '   -subject:(OTP OR "One Time Password" OR "Statement" OR "e-Statement" OR "Offer" OR "shipped" OR "delivered" OR "arriving" OR "sale" OR "deals" OR "Loan" OR "Credit Limit"))',
     '  OR',

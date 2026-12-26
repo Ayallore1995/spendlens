@@ -1802,11 +1802,19 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
       ((cfg.lastStatementDue || 0) > 0 && !cfg.lastStmtEmailDate)
     );
     const statementGenerated = hasRecentStmtEmail || inPostStmtWindow;
-    const cycleKey = cycleRange ? cycleRange.from : new Date().toISOString().slice(0, 7);
-    const markedPaidThisCycle = cfg.markedPaidCycle === cycleKey;
-    const markedUnpaidThisCycle = cfg.markedUnpaidCycle === cycleKey;
+    // The bill being paid during the post-statement window (stmtDay..dueDay) belongs to the PREVIOUS closed cycle!
+    const billCycleRange = (cfg.stmtDay && offset === 0 && inPostStmtWindow)
+      ? getBillingCycleRange(cfg.stmtDay, -1)
+      : cycleRange;
+    const billCycleKey = billCycleRange ? billCycleRange.from : (cycleRange ? cycleRange.from : new Date().toISOString().slice(0, 7));
+    const billCycleLabel = billCycleRange
+      ? billCycleRange.label
+      : (cycleRange ? cycleRange.label : (document.getElementById('periodLabel')?.textContent || 'Current Period'));
+    const cycleKey = billCycleKey;
+    const markedPaidThisCycle = cfg.markedPaidCycle === billCycleKey;
+    const markedUnpaidThisCycle = cfg.markedUnpaidCycle === billCycleKey;
     const isPaid = markedPaidThisCycle || (!markedUnpaidThisCycle && paidAmount > 0);
-    const hasGeneratedUnpaidBill = !!(cfg.dueDay && statementGenerated && !isPaid && billedSpend > 0);
+    const hasGeneratedUnpaidBill = !!(cfg.dueDay && statementGenerated && !isPaid && (billedSpend > 0 || (cfg.lastStatementDue || 0) > 0));
 
     return {
       account,
@@ -1820,6 +1828,8 @@ function computeCreditCardSummaries(scopedTx, offset = 0) {
       lastStatementDue: cfg.lastStatementDue || 0,
       lastDueDate: cfg.lastDueDate || '',
       cycleKey,
+      billCycleKey,
+      billCycleLabel,
       statementGenerated,
       hasGeneratedUnpaidBill,
       cycleLabel: cycleRange ? cycleRange.label : (document.getElementById('periodLabel')?.textContent || 'Selected Period'),
@@ -1881,7 +1891,7 @@ async function syncCardPaidToCalendar(accountKey, action, label) {
   }
 }
 
-function markCardPaid(accountKey, cycleKey) {
+function markCardPaid(accountKey, cycleKey, cycleLabel = '') {
   const { key, cfg } = findCardConfig(accountKey);
   const next = { ...cfg, markedPaidCycle: cycleKey };
   delete next.markedUnpaidCycle;
@@ -1889,10 +1899,11 @@ function markCardPaid(accountKey, cycleKey) {
   saveState();
   renderAll();
   scheduleAndCheckCardAlerts();
-  syncCardPaidToCalendar(key, 'mark_paid', `Marked ${cfg.nickname || accountKey} Paid`);
+  const lbl = cycleLabel ? ` (${cycleLabel})` : '';
+  syncCardPaidToCalendar(key, 'mark_paid', `Marked ${cfg.nickname || accountKey} Paid${lbl}`);
 }
 
-function unmarkCardPaid(accountKey, cycleKey = '') {
+function unmarkCardPaid(accountKey, cycleKey = '', cycleLabel = '') {
   const { key, cfg } = findCardConfig(accountKey);
   const next = { ...cfg };
   delete next.markedPaidCycle;
@@ -1901,7 +1912,8 @@ function unmarkCardPaid(accountKey, cycleKey = '') {
   saveState();
   renderAll();
   scheduleAndCheckCardAlerts();
-  syncCardPaidToCalendar(key, 'unmark_paid', `Marked ${cfg.nickname || accountKey} Not Paid`);
+  const lbl = cycleLabel ? ` (${cycleLabel})` : '';
+  syncCardPaidToCalendar(key, 'unmark_paid', `Marked ${cfg.nickname || accountKey} Not Paid${lbl}`);
 }
 
 function hideCardFromSection(accountKey) {
@@ -2092,17 +2104,19 @@ function renderWallets(a) {
       } else {
         rightMeta = c.stmtDay ? c.cycleLabel : `${c.txCount} txn(s)`;
       }
+      const billTag = c.billCycleLabel && c.billCycleLabel !== c.cycleLabel ? ` for ${escapeHtml(c.billCycleLabel)}` : ` for ${escapeHtml(c.cycleLabel)}`;
       if (ccPeriodOffset < 0) {
-        footLeft = `${escapeHtml(c.cycleLabel)} • ${c.txCount} txn(s)${c.paidThisPeriod ? ` • <span style="color:var(--green);">Paid ✓</span>` : ''}`;
+        footLeft = `${escapeHtml(c.cycleLabel)} • ${c.txCount} txn(s)${c.paidThisPeriod ? ` • <span style="color:var(--green);font-weight:600;">Paid${billTag} ✓</span>` : ''}`;
       } else if (c.paidThisPeriod) {
-        footLeft = `${escapeHtml(c.cycleLabel)} • <span style="color:var(--green);font-weight:600;">Paid ✓</span>`;
+        footLeft = `<span style="color:var(--green);font-weight:600;">Paid${billTag} ✓</span>${c.billCycleLabel !== c.cycleLabel ? ` • Now: ${escapeHtml(c.cycleLabel)}` : ''}`;
       } else if (c.hasGeneratedUnpaidBill) {
+        const forLbl = c.billCycleLabel ? ` • Bill: ${escapeHtml(c.billCycleLabel)}` : '';
         if (c.daysUntilDue <= 2) {
-          footLeft = `<span style="color:var(--red);font-weight:600;">Due ${c.daysUntilDue === 0 ? 'TODAY' : c.daysUntilDue === 1 ? 'TOMORROW' : `in ${c.daysUntilDue}d`} (${ordinal(c.dueDay)})</span>`;
+          footLeft = `<span style="color:var(--red);font-weight:600;">Due ${c.daysUntilDue === 0 ? 'TODAY' : c.daysUntilDue === 1 ? 'TOMORROW' : `in ${c.daysUntilDue}d`} (${ordinal(c.dueDay)})</span>${forLbl}`;
         } else if (c.daysUntilDue <= 5) {
-          footLeft = `<span style="color:var(--amber);font-weight:600;">Due in ${c.daysUntilDue}d (${ordinal(c.dueDay)})</span>`;
+          footLeft = `<span style="color:var(--amber);font-weight:600;">Due in ${c.daysUntilDue}d (${ordinal(c.dueDay)})</span>${forLbl}`;
         } else {
-          footLeft = `Due ${ordinal(c.dueDay)} (in ${c.daysUntilDue}d)${c.lastStatementDue > 0 ? ` • Stmt ${fmt(c.lastStatementDue)}` : ''}`;
+          footLeft = `Due ${ordinal(c.dueDay)} (in ${c.daysUntilDue}d)${c.lastStatementDue > 0 ? ` • Stmt ${fmt(c.lastStatementDue)}` : ''}${forLbl}`;
         }
       } else {
         footLeft = `${escapeHtml(c.cycleLabel)}${c.stmtDay ? ` • Bill gen ${ordinal(c.stmtDay)}` : ''}`;
@@ -2135,8 +2149,8 @@ function renderWallets(a) {
           <span>${footLeft}</span>
           <div style="display:flex;gap:5px;align-items:center;">
             ${c.paidThisPeriod
-              ? `<button class="cc-edit-btn" type="button" title="Tap to mark Not Paid" style="color:var(--green);border-color:rgba(16,185,129,.45);background:rgba(16,185,129,.12);" onclick="event.stopPropagation(); unmarkCardPaid('${escapeJs(c.account)}','${escapeJs(c.cycleKey)}')">✓ Paid</button>`
-              : `<button class="cc-edit-btn" type="button" title="Tap to mark Paid & clear Calendar" style="color:var(--amber);border-color:rgba(251,191,36,.45);" onclick="event.stopPropagation(); markCardPaid('${escapeJs(c.account)}','${escapeJs(c.cycleKey)}')">☐ Not Paid</button>`}
+              ? `<button class="cc-edit-btn" type="button" title="Paid for ${escapeHtml(c.billCycleLabel)} — tap to mark Not Paid" style="color:var(--green);border-color:rgba(16,185,129,.45);background:rgba(16,185,129,.12);" onclick="event.stopPropagation(); unmarkCardPaid('${escapeJs(c.account)}','${escapeJs(c.billCycleKey)}','${escapeJs(c.billCycleLabel)}')">✓ Paid</button>`
+              : `<button class="cc-edit-btn" type="button" title="Tap to mark Paid for ${escapeHtml(c.billCycleLabel)} & clear Calendar" style="color:var(--amber);border-color:rgba(251,191,36,.45);" onclick="event.stopPropagation(); markCardPaid('${escapeJs(c.account)}','${escapeJs(c.billCycleKey)}','${escapeJs(c.billCycleLabel)}')">☐ Not Paid</button>`}
             <button class="cc-edit-btn" type="button" onclick="event.stopPropagation(); openCardModal('${escapeJs(c.account)}')">⚙️ ${c.hasNickname || c.dueDay || c.milestoneTarget ? 'Edit' : 'Setup'}</button>
             <button class="cc-edit-btn" type="button" title="Hide this card from Cards section" style="color:var(--muted);" onclick="event.stopPropagation(); hideCardFromSection('${escapeJs(c.account)}')">🙈</button>
           </div>

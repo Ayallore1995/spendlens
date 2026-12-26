@@ -131,5 +131,7 @@ describe('CC Paid/Not Paid & Gmail Apps Script Contract', () => {
     assert.match(appJs, /hsbc_travel_one:\s*\{[^}]*800000,\s*1200000/);
     assert.match(html, /value="hsbc_travel_one"/);
     assert.match(appJs, /function\s+hideCardFromSection\s*\(/);
+    assert.match(appJs, /billCycleLabel/);
+    assert.match(gs, /reversal OR reversed OR refund/);
   });
 });

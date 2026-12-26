@@ -58,6 +58,23 @@ describe('SpendEngine — Bank Email Parsing', () => {
     assert.match(tx.account, /HDFC credit 6621/i);
   });
 
+  it('parses HDFC ₹6,000 credit card reversal even when body mentions "purchase" and classifies as refund', () => {
+    const tx = SpendEngine.parseBankEmail({
+      subject: 'Alert: Transaction Reversal on your HDFC Bank Credit Card',
+      from: 'alerts@hdfcbank.net',
+      date: '2026-12-24T09:00:00Z',
+      body: 'Dear Cardmember, Your purchase of Rs. 6,000.00 on HDFC Bank Credit Card ending 6621 at TEST STORE has been reversed.'
+    });
+    assert.ok(tx);
+    assert.equal(tx.bank, 'HDFC');
+    assert.equal(tx.amount, 6000);
+    assert.equal(tx.drcr, 'CR');
+    const [cls] = SpendEngine.classifyAll([tx], SpendEngine.DEFAULT_RULES);
+    assert.equal(cls.kind, 'refund');
+    assert.equal(cls.category, 'REFUND');
+    assert.equal(cls.countsAsSpend, false);
+  });
+
   it('parses HSBC credit card spend', () => {
     const tx = SpendEngine.parseBankEmail({
       subject: 'HSBC Credit Card Transaction Alert',
