@@ -640,7 +640,10 @@ const SpendEngine = (() => {
     if (/(otp|one time password|verification code|statement|e-statement|newsletter|pre-approved|loan|smartemi|credit limit|limit increase|minimum amount due|total amount due|bill is generated|bill due|payment due|payment reminder|reward points|cashback offer|wishlist savings|offers for|kyc|auto-pay mandate|e-mandate|standing instruction|login alert|password|important information|important update|important notice|revision in|changes to|terms and conditions|most important terms|mitc|schedule of charges|lounge access|milestone benefit|welcome benefit|feature update|exclusive invite|travel with crew|life cover|lowered rate|is ready to be credited|one tap\s*=|celebrate bigger|festive season|festive offer|limited period offer|instant discount|no cost emi|convert to emi|special offer)/i.test(subjLower)) {
       return null;
     }
-    if (/(has failed|payment failed|transaction failed|declined|pre-approved loan|personal loan up to|loan on credit card|credit limit enhancement|minimum amount due|total amount due|statement for the period|download your statement|is below inr|eligible for conversion|eligible loan amount|is ready to be credited to your)/i.test(lower)) {
+    const isRealAlertSubject = /(a payment was made|transaction alert|debit alert|credit card alert|spend alert|alert\s*:\s*update on your|txn alert)/i.test(subjLower);
+    const hardFailRe = /(has failed|payment failed|transaction failed|declined)/i;
+    const promoBodyRe = /(pre-approved loan|personal loan up to|loan on credit card|credit limit enhancement|minimum amount due|total amount due|statement for the period|download your statement|is below inr|eligible for conversion|eligible loan amount|is ready to be credited to your)/i;
+    if (hardFailRe.test(lower) || (!isRealAlertSubject && promoBodyRe.test(lower))) {
       return null;
     }
 
@@ -2378,10 +2381,13 @@ const SpendEngine = (() => {
   function parseCreditCardStatement({ subject = '', from = '', date = '', body = '' }) {
     const fullText = `${subject}\n${body}`.replace(/\r/g, ' ').replace(/&#8377;|&#x20b9;/gi, '₹');
     const lower = fullText.toLowerCase();
+    const subjLower = subject.toLowerCase();
     const fromLower = from.toLowerCase();
 
     if (/(mailers\.|offers\.|marketing\.|promo)/i.test(fromLower)) return null;
-    const isBillGenNotice = /(e-?statement|statement\s+(?:is\s+ready|has\s+been\s+generated|generated)|bill\s+(?:is\s+ready|is\s+generated|has\s+been\s+generated|generated)|monthly\s+bill)/i.test(lower);
+    // Never swallow real card spend/payment alerts whose footer mentions "e-statement" or "generated"
+    if (/(a payment was made|transaction alert|debit alert|credit card alert|spend alert|alert\s*:\s*update on your|txn alert)/i.test(subjLower)) return null;
+    const isBillGenNotice = /(e-?statement|statement\s+(?:is\s+ready|has\s+been\s+generated|generated)|bill\s+(?:is\s+ready|is\s+generated|has\s+been\s+generated|generated)|monthly\s+bill)/i.test(subjLower);
     const hasDueCue = /(due date|payment due|total amount due|minimum amount due)/i.test(lower);
     if (!isBillGenNotice && !/(statement|payment due|total amount due|minimum amount due)/i.test(lower)) return null;
     if (!hasDueCue && !isBillGenNotice) return null;
@@ -2630,7 +2636,10 @@ const SpendEngine = (() => {
     if (/(otp|one time password|verification code|statement|e-statement|newsletter|pre-approved|loan|smartemi|credit limit|limit increase|minimum amount due|total amount due|bill is generated|bill due|payment due|payment reminder|reward points|cashback offer|wishlist savings|offers for|kyc|auto-pay mandate|e-mandate|standing instruction|login alert|password|important information|important update|important notice|revision in|changes to|terms and conditions|most important terms|mitc|schedule of charges|lounge access|milestone benefit|welcome benefit|feature update|exclusive invite|travel with crew|life cover|lowered rate|is ready to be credited|one tap\s*=|celebrate bigger|festive season|festive offer|limited period offer|instant discount|no cost emi|convert to emi|special offer)/i.test(subjLower)) {
       return 'statement/promo subject';
     }
-    if (/(has failed|payment failed|transaction failed|declined|pre-approved loan|personal loan up to|loan on credit card|credit limit enhancement|minimum amount due|total amount due|statement for the period|download your statement|is below inr|eligible for conversion|eligible loan amount|is ready to be credited to your)/i.test(lower)) {
+    const isRealAlertSubject = /(a payment was made|transaction alert|debit alert|credit card alert|spend alert|alert\s*:\s*update on your|txn alert)/i.test(subjLower);
+    const hardFailRe = /(has failed|payment failed|transaction failed|declined)/i;
+    const promoBodyRe = /(pre-approved loan|personal loan up to|loan on credit card|credit limit enhancement|minimum amount due|total amount due|statement for the period|download your statement|is below inr|eligible for conversion|eligible loan amount|is ready to be credited to your)/i;
+    if (hardFailRe.test(lower) || (!isRealAlertSubject && promoBodyRe.test(lower))) {
       return 'failed/promo body';
     }
     if (!/(debited|debit intimation|credit intimation|spent|paid|deducted|used at|used for a transaction|for using|charged|has been made|purchase of|transaction of|txn of|credited|received|refund(?:ed| of)?|revers(?:ed|al)|payment of|withdrawn|is approved)/i.test(lower)) {

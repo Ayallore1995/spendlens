@@ -357,4 +357,29 @@ describe('SpendEngine — Shared Helpers & Billing-Cycle Math', () => {
     assert.equal(SpendEngine.explainBankEmailSkip({ subject: 'Alert', from: 'alerts@hdfcbank.net', body: 'Welcome to HDFC' }), 'no transaction verb');
     assert.equal(SpendEngine.explainBankEmailSkip({ subject: 'Alert', from: 'alerts@hdfcbank.net', body: 'Your card was debited.' }), 'no rupee amount');
   });
+
+  it('v93: captures real HDFC payment alert despite EMI/e-statement footer and ignores fake statement', () => {
+    const email = {
+      subject: 'A payment was made using your Credit Card',
+      from: 'alerts@hdfcbank.net',
+      date: '2026-12-23T14:20:00+05:30',
+      body: 'Dear Card Member, Thank you for using your HDFC Bank Credit Card ending 6621 for Rs. 3,300.00 at SWIGGY on 23-12-2026. This transaction is eligible for conversion to EMI. View your e-statement in NetBanking.'
+    };
+    assert.equal(SpendEngine.parseCreditCardStatement(email), null);
+    const tx = SpendEngine.parseBankEmail(email);
+    assert.ok(tx, 'Expected HDFC ₹3,300 payment alert to be parsed');
+    assert.equal(tx.bank, 'HDFC');
+    assert.equal(tx.amount, 3300);
+    assert.equal(tx.drcr, 'DR');
+  });
+
+  it('v93: still rejects genuine failed/declined card payment alerts', () => {
+    const failed = {
+      subject: 'A payment was made using your Credit Card',
+      from: 'alerts@hdfcbank.net',
+      date: '2026-12-23T14:20:00+05:30',
+      body: 'Your transaction of Rs. 3,300.00 on HDFC Bank Credit Card ending 6621 has failed.'
+    };
+    assert.equal(SpendEngine.parseBankEmail(failed), null);
+  });
 });
