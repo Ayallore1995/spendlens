@@ -110,6 +110,7 @@ describe('CC Paid/Not Paid & Gmail Apps Script Contract', () => {
     assert.match(gs, /e-statement/i);
     assert.match(gs, /amazon\.in/);
     assert.match(gs, /meesho\.com/);
+    assert.match(gs, /dominos\.co\.in/);
   });
 
   it('privacy guardrail: no personal tokens or CSV/backup files committed in repo root', () => {

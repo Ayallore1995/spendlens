@@ -21,7 +21,7 @@ function buildQuery(daysBack, afterDate, beforeDate) {
     '  OR',
     '  (from:(gyftr.com OR woohoo.in) (voucher OR "gift card" OR "e-gift" OR Swiggy OR Amazon OR Zomato OR Uber))',
     '  OR',
-    '  (from:(swiggy.in OR instamart.in OR zomato.com OR bigbasket.com OR blinkit.com OR grofers.com OR zeptonow.com OR zepto.com) (order OR instamart OR delivered OR invoice OR summary OR receipt OR "Swiggy Money") -subject:(offer OR off OR coupon OR win OR sale OR deals))',
+    '  (from:(swiggy.in OR instamart.in OR zomato.com OR dominos.co.in OR jubilantfoodworks.com OR bigbasket.com OR blinkit.com OR grofers.com OR zeptonow.com OR zepto.com) (order OR instamart OR delivered OR invoice OR summary OR receipt OR "Swiggy Money") -subject:(offer OR off OR coupon OR win OR sale OR deals))',
     '  OR',
     '  (from:(auto-confirm@amazon.in OR amazon.in OR meesho.com OR flipkart.com OR myntra.com OR nykaa.com) ("Your Amazon.in order" OR "Ordered:" OR "Order Total" OR "order confirmed" OR "order has been placed" OR "Order Summary" OR "Tax Invoice") -from:(amazonpay.in OR store-news OR marketing OR promo OR newsletter) -subject:(shipped OR dispatched OR "out for delivery" OR arriving OR "has been delivered" OR "was delivered" OR offer OR sale OR deals OR wishlist OR "price drop" OR review OR feedback))',
     ')',
@@ -121,7 +121,7 @@ function runExport(daysBack, maxEmails, fileName) {
     const subject = hdrs.subject || '';
     const from = hdrs.from || '';
     const date = hdrs.date ? new Date(hdrs.date).toISOString() : new Date(Number(full.internalDate)).toISOString();
-    const isRichReceipt = /(swiggy\.in|instamart\.in|zomato\.com|bigbasket\.com|blinkit\.com|zepto|amazon\.in|meesho\.com|flipkart\.com|myntra\.com|nykaa\.com)/i.test(from);
+    const isRichReceipt = /(swiggy\.in|instamart\.in|zomato\.com|dominos\.co\.in|jubilantfoodworks\.com|bigbasket\.com|blinkit\.com|zepto|amazon\.in|meesho\.com|flipkart\.com|myntra\.com|nykaa\.com)/i.test(from);
     const body = (extractBody(full.payload) || full.snippet || '').slice(0, isRichReceipt ? 8000 : 2500);
 
     if (isRichReceipt || /(?:INR|Rs\.?|₹)\s*[0-9]/i.test(subject + ' ' + body)) {
@@ -178,7 +178,7 @@ function fetchEmailsPage({ daysBack = 14, afterDate = '', beforeDate = '', pageT
     const subject = hdrs.subject || '';
     const from = hdrs.from || '';
     const date = hdrs.date ? new Date(hdrs.date).toISOString() : new Date(Number(full.internalDate)).toISOString();
-    const isRichReceipt = /(swiggy\.in|instamart\.in|zomato\.com|bigbasket\.com|blinkit\.com|zepto|amazon\.in|meesho\.com|flipkart\.com|myntra\.com|nykaa\.com)/i.test(from);
+    const isRichReceipt = /(swiggy\.in|instamart\.in|zomato\.com|dominos\.co\.in|jubilantfoodworks\.com|bigbasket\.com|blinkit\.com|zepto|amazon\.in|meesho\.com|flipkart\.com|myntra\.com|nykaa\.com)/i.test(from);
     const body = (extractBody(full.payload) || full.snippet || '').slice(0, isRichReceipt ? 8000 : 2500);
     const isStatementNotice = /(e-?statement|statement\s+(?:is\s+ready|has\s+been\s+generated|generated)|bill\s+(?:is\s+ready|is\s+generated|has\s+been\s+generated|generated)|due\s+date|total\s+amount\s+due)/i.test(subject + ' ' + body);
     if (isRichReceipt || isStatementNotice || /(?:INR|Rs\.?|₹)\s*[0-9]/i.test(subject + ' ' + body)) {

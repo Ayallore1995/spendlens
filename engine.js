@@ -71,7 +71,7 @@ const SpendEngine = (() => {
     { id: 'r_online_food', name: 'Online Food Delivery', matchField: 'place', pattern: 'ZOMATO|SWIGGY|EATCLUB|BOX8|FAASOS|BEHROUZ|MAGICPIN', isRegex: true, actionKind: 'expense', category: 'ONLINE FOOD', priority: 82 },
 
     // Restaurants, Cafes, Bakeries & Bars (eating out)
-    { id: 'r_dining', name: 'Restaurants & Dining', matchField: 'place', pattern: 'POPEYES|EVERSUB|SUBWAY|STARBUCKS|THIRD WAVE|COFFEE|CAFFEINE|BAR |BAAR|PUB|CAFE|RESTAURANT|KITCHEN|BAKERY|CAKE MANE|MILKBAR|DOMINOS|JUBILANTFOOD|MCDONALDS|KFC|BURGER|PIZZA|PIZZERIA|BIRYANI|DARSHINI|UDUPI|HALDIRAM|PURANI DILLI|PERCH|HMS HOST|FOODS AND HOSPITA|PANI PURI|HOSPITALITY', isRegex: true, actionKind: 'expense', category: 'RESTAURANTS & DINING', priority: 80 },
+    { id: 'r_dining', name: 'Restaurants & Dining', matchField: 'place', pattern: "POPEYES|EVERSUB|SUBWAY|STARBUCKS|THIRD WAVE|COFFEE|CAFFEINE|BAR |BAAR|PUB|CAFE|RESTAURANT|KITCHEN|BAKERY|CAKE MANE|MILKBAR|DOMINO'?S|JUBILANTFOOD|MCDONALDS|KFC|BURGER|PIZZA|PIZZERIA|BIRYANI|DARSHINI|UDUPI|HALDIRAM|PURANI DILLI|PERCH|HMS HOST|FOODS AND HOSPITA|PANI PURI|HOSPITALITY", isRegex: true, actionKind: 'expense', category: 'RESTAURANTS & DINING', priority: 80 },
 
     // Tolls, Fuel & Car (fixes Axio marking FASTag as EXPENSE=No and Filling stations as UNKNOWN)
     { id: 'r_fastag', name: 'FASTag & Tolls', matchField: 'place', pattern: 'TOLLPLAZA|TOLL|FASTAG|NHAI|IHMCL|NETC|ELECTRONICCITYPHASE', isRegex: true, actionKind: 'expense', category: 'FUEL & CAR', priority: 88 },
@@ -815,17 +815,18 @@ const SpendEngine = (() => {
       }
     }
 
-    // 2c. Grocery & Food Order Receipts (BigBasket, Blinkit, Zepto, Zomato)
-    if (/(bigbasket\.com|blinkit\.com|grofers\.com|zeptonow\.com|zepto\.com|zomato\.com)/i.test(fromLower) &&
+    // 2c. Grocery & Food Order Receipts (BigBasket, Blinkit, Zepto, Zomato, Domino's)
+    if (/(bigbasket\.com|blinkit\.com|grofers\.com|zeptonow\.com|zepto\.com|zomato\.com|dominos\.co\.in|jubilantfoodworks\.com)/i.test(fromLower) &&
         /(order|delivered|invoice|summary|receipt|bill\s*details|your\s*order)/i.test(lower) &&
         !/(offer|coupon|cashback|win|promo|newsletter|sale|deals|free\s*delivery|rate\s*your|feedback|review)/i.test(subjLower)) {
       const cleanFull = fullText.replace(/&#8377;|&#x20b9;/gi, '₹');
       const isZomato = /zomato\.com/i.test(fromLower);
+      const isDominos = /dominos\.co\.in|jubilantfoodworks\.com/i.test(fromLower);
       const isBigBasket = /bigbasket\.com/i.test(fromLower);
       const isBlinkit = /blinkit\.com|grofers\.com/i.test(fromLower);
-      const appName = isZomato ? 'ZOMATO' : isBigBasket ? 'BIGBASKET' : isBlinkit ? 'BLINKIT' : 'ZEPTO';
-      const appLabel = isZomato ? 'Zomato' : isBigBasket ? 'BigBasket' : isBlinkit ? 'Blinkit' : 'Zepto';
-      const orderCategory = isZomato ? 'ONLINE FOOD' : 'GROCERIES';
+      const appName = isZomato ? 'ZOMATO' : isDominos ? "DOMINO'S" : isBigBasket ? 'BIGBASKET' : isBlinkit ? 'BLINKIT' : 'ZEPTO';
+      const appLabel = isZomato ? 'Zomato' : isDominos ? "Domino's" : isBigBasket ? 'BigBasket' : isBlinkit ? 'Blinkit' : 'Zepto';
+      const orderCategory = isZomato ? 'ONLINE FOOD' : isDominos ? 'RESTAURANTS & DINING' : 'GROCERIES';
 
       const NUM = '([0-9][0-9,]*(?:\\.[0-9]{1,2})?)';
       const CUR = '(?:INR|Rs\\.?|₹)';

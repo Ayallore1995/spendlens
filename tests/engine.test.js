@@ -75,6 +75,20 @@ describe('SpendEngine — Bank Email Parsing', () => {
     assert.equal(cls.countsAsSpend, false);
   });
 
+  it("parses direct Domino's order receipt email and categorizes DOMINO'S as RESTAURANTS & DINING", () => {
+    const tx = SpendEngine.parseBankEmail({
+      subject: "Your Domino's Pizza Order Confirmation",
+      from: 'orders@dominos.co.in',
+      date: '2026-12-26T15:30:00Z',
+      body: "Thank you for ordering from Domino's! Grand Total: Rs. 548.00"
+    });
+    assert.ok(tx);
+    assert.equal(tx.amount, 548);
+    assert.equal(tx.drcr, 'DR');
+    const [cls] = SpendEngine.classifyAll([tx], SpendEngine.DEFAULT_RULES);
+    assert.equal(cls.category, 'RESTAURANTS & DINING');
+  });
+
   it('parses HSBC credit card spend', () => {
     const tx = SpendEngine.parseBankEmail({
       subject: 'HSBC Credit Card Transaction Alert',
