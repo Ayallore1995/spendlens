@@ -22,6 +22,7 @@ let state = {
 const DEFAULT_CATEGORY_COLORS = {
   'GROCERIES': '#22c55e',
   'ONLINE FOOD': '#f97316',
+  'COMMON FOOD': '#14b8a6',
   'RESTAURANTS & DINING': '#ef4444',
   'FAMILY & SPLITWISE': '#ec4899',
   'SHOPPING': '#a855f7',
@@ -46,6 +47,7 @@ const DEFAULT_CATEGORY_COLORS = {
 const CATEGORY_ICONS = {
   'GROCERIES': '🛒',
   'ONLINE FOOD': '🍔',
+  'COMMON FOOD': '🍱',
   'RESTAURANTS & DINING': '🍽️',
   'FAMILY & SPLITWISE': '👥',
   'SHOPPING': '🛍️',

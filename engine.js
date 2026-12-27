@@ -15,6 +15,7 @@ const SpendEngine = (() => {
   const DEFAULT_CATEGORIES = [
     'GROCERIES',
     'ONLINE FOOD',
+    'COMMON FOOD',
     'RESTAURANTS & DINING',
     'FAMILY & SPLITWISE',
     'SHOPPING',
@@ -113,7 +114,7 @@ const SpendEngine = (() => {
     const c = rawCat.trim().toUpperCase();
     const map = {
       'SWIGGY/ZOMATO': 'ONLINE FOOD',
-      'COMMON FOOD': 'ONLINE FOOD',
+      'COMMON FOOD': 'COMMON FOOD',
       'ONLINE FOOD': 'ONLINE FOOD',
       'FOOD & DRINKS': 'RESTAURANTS & DINING',
       'FOOD': 'RESTAURANTS & DINING',
@@ -1363,8 +1364,9 @@ const SpendEngine = (() => {
         continue;
       }
 
-      // Preserve offline Axio GROCERIES unless overridden by a higher-priority non-expense rule (like CC bill/wallet top-up)
+      // Preserve offline Axio GROCERIES / COMMON FOOD unless overridden by a higher-priority non-expense rule (like CC bill/wallet top-up)
       const isAxioGroceries = tx.source === 'axio' && axioCatUpper === 'GROCERIES';
+      const isAxioCommonFood = tx.source === 'axio' && normalizeCategory(tx.axioCategory) === 'COMMON FOOD';
       let matchedRule = null;
       for (const rule of sortedRules) {
         const hay = rule.matchField === 'account' ? acctUpper : placeUpper;
@@ -1379,11 +1381,13 @@ const SpendEngine = (() => {
         if (!tx.walletId) {
           tx.kind = matchedRule.actionKind || 'expense';
           const keepAxioBill = matchedRule.id === 'r_hsbc_default' && (axioCatUpper === 'HOUSE BILLS' || axioCatUpper === 'BILLS');
-          tx.category = (isAxioGroceries && tx.kind === 'expense')
-            ? 'GROCERIES'
-            : keepAxioBill
-              ? normalizeCategory(tx.axioCategory)
-              : (matchedRule.category || tx.category);
+          tx.category = (isAxioCommonFood && tx.kind === 'expense')
+            ? 'COMMON FOOD'
+            : (isAxioGroceries && tx.kind === 'expense')
+              ? 'GROCERIES'
+              : keepAxioBill
+                ? normalizeCategory(tx.axioCategory)
+                : (matchedRule.category || tx.category);
           if (matchedRule.familyMember) tx.familyMember = matchedRule.familyMember;
           if (matchedRule.walletId && matchedRule.actionKind === 'wallet_topup') {
             tx.walletId = matchedRule.walletId;
@@ -1556,7 +1560,9 @@ const SpendEngine = (() => {
             tx.duplicateOf = prev.id;
             if (!prev.sources.includes('gmail')) prev.sources.push('gmail');
             if (!prev.manualOverride) {
-              prev.category = tx.swiggyType === 'instamart' ? 'GROCERIES' : 'ONLINE FOOD';
+              if (prev.category !== 'COMMON FOOD') {
+                prev.category = tx.swiggyType === 'instamart' ? 'GROCERIES' : 'ONLINE FOOD';
+              }
               prev.needsReview = false;
               if (tx.swiggyPaidViaWallet) {
                 prev.kind = 'wallet_spend';
@@ -1588,7 +1594,7 @@ const SpendEngine = (() => {
             dupMatch = prev;
             tx.duplicateOf = prev.id;
             if (!prev.sources.includes('gmail')) prev.sources.push('gmail');
-            if (!prev.manualOverride && tx.orderCategory) {
+            if (!prev.manualOverride && tx.orderCategory && prev.category !== 'COMMON FOOD') {
               prev.category = tx.orderCategory;
               prev.needsReview = false;
             }
@@ -1655,6 +1661,11 @@ const SpendEngine = (() => {
             tx.duplicateOf = prev.id;
             tx.flags.push('Merged duplicate (Axio + Gmail)');
             if (!prev.sources.includes(tx.source)) prev.sources.push(tx.source);
+            if (tx.source === 'axio' && normalizeCategory(tx.axioCategory) === 'COMMON FOOD' && !prev.manualOverride) {
+              prev.axioCategory = tx.axioCategory;
+              prev.category = 'COMMON FOOD';
+              prev.needsReview = false;
+            }
             if (tx.source === 'gmail' && tx.place && !tx._wasGenericAlert && prev.place.includes('@') && !tx.place.includes('@')) {
               prev.note = prev.note ? `${prev.note} • ${tx.place}` : tx.place;
             }

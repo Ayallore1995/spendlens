@@ -382,4 +382,31 @@ describe('SpendEngine — Shared Helpers & Billing-Cycle Math', () => {
     };
     assert.equal(SpendEngine.parseBankEmail(failed), null);
   });
+
+  it('v94: maps Axio COMMON FOOD to COMMON FOOD and lets it override matching Gmail ONLINE FOOD entries', () => {
+    assert.equal(SpendEngine.normalizeCategory('Common Food'), 'COMMON FOOD');
+    const gmailTx = {
+      id: 'g_sw_1', source: 'gmail', sources: ['gmail'],
+      date: '2026-12-26', time: '20:00', timeDisplay: '20:00',
+      timestamp: '2026-12-26T20:00:00',
+      place: 'SWIGGY', merchantKey: 'SWIGGY',
+      amount: 450, drcr: 'DR',
+      account: 'HDFC credit 6621', bank: 'HDFC',
+      axioCategory: '', category: 'ONLINE FOOD', kind: 'expense', flags: []
+    };
+    const axioTx = {
+      id: 'a_cf_1', source: 'axio', sources: ['axio'],
+      date: '2026-12-26', time: '20:01', timeDisplay: '20:01',
+      timestamp: '2026-12-26T20:01:00',
+      place: 'SWIGGY', merchantKey: 'SWIGGY',
+      amount: 450, drcr: 'DR',
+      account: 'HDFC credit 6621', bank: 'HDFC',
+      axioCategory: 'Common Food', category: 'COMMON FOOD', kind: 'expense', flags: []
+    };
+    const out = SpendEngine.classifyAll([gmailTx, axioTx], SpendEngine.DEFAULT_RULES);
+    const active = out.filter(t => !t.duplicateOf);
+    assert.equal(active.length, 1);
+    assert.equal(active[0].category, 'COMMON FOOD');
+    assert.equal(active[0].axioCategory, 'Common Food');
+  });
 });
