@@ -409,4 +409,37 @@ describe('SpendEngine — Shared Helpers & Billing-Cycle Math', () => {
     assert.equal(active[0].category, 'COMMON FOOD');
     assert.equal(active[0].axioCategory, 'Common Food');
   });
+
+  it('v95: classifies Instamart receipts from noreply@swiggy.in as GROCERIES without misclassifying Swiggy Food promos', () => {
+    const imReceipt = SpendEngine.parseBankEmail({
+      subject: 'Your order was delivered!',
+      from: 'noreply@swiggy.in',
+      date: '2026-12-28T10:00:00+05:30',
+      body: 'Order Items 1 x Amul Milk ₹34 Order Summary Grand Total: ₹34'
+    });
+    assert.ok(imReceipt);
+    assert.equal(imReceipt.swiggyType, 'instamart');
+    assert.equal(imReceipt.place, 'SWIGGY INSTAMART');
+    assert.equal(imReceipt.category, 'GROCERIES');
+
+    const imBodyMention = SpendEngine.parseBankEmail({
+      subject: 'Order delivered successfully',
+      from: 'noreply@swiggy.in',
+      date: '2026-12-28T10:05:00+05:30',
+      body: 'Thank you for ordering from Swiggy&nbsp;Instamart! Total Paid: ₹520'
+    });
+    assert.ok(imBodyMention);
+    assert.equal(imBodyMention.swiggyType, 'instamart');
+    assert.equal(imBodyMention.category, 'GROCERIES');
+
+    const foodWithPromo = SpendEngine.parseBankEmail({
+      subject: 'Your Swiggy order was delivered',
+      from: 'noreply@swiggy.in',
+      date: '2026-12-28T12:00:00+05:30',
+      body: 'ORDER JOURNEY Meghana Foods 123 MG Road BILL DETAILS Biryani x1 ₹350 Paid Via Credit/Debit card ₹350 Try Instamart for groceries in 10 mins!'
+    });
+    assert.ok(foodWithPromo);
+    assert.equal(foodWithPromo.swiggyType, 'food');
+    assert.equal(foodWithPromo.category, 'ONLINE FOOD');
+  });
 });

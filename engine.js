@@ -714,8 +714,16 @@ const SpendEngine = (() => {
     // 2b. Swiggy & Instamart Order Receipts (noreply@swiggy.in vs noreply@instamart.in)
     if (/(swiggy|instamart)/i.test(fromLower) && /(order|instamart|delivered|summary|invoice|receipt)/i.test(lower) &&
         !/(swiggy money.*credited|gift card|voucher|offer|coupon|unsubscribe.*promo)/i.test(subjLower)) {
-      const cleanFull = fullText.replace(/&#8377;|&#x20b9;/gi, '₹');
-      const isInstamart = /instamart/i.test(fromLower) || /instamart/i.test(subjLower) || /swiggy instamart/i.test(cleanFull);
+      const cleanFull = fullText
+        .replace(/&#8377;|&#x20b9;/gi, '₹')
+        .replace(/&nbsp;|\u00a0/gi, ' ');
+      const hasFoodTemplate = /order\s+journey|bill\s+details|restaurant\s+packaging|delivery\s+from\s+restaurant/i.test(cleanFull);
+      const hasInstamartTemplate = /order\s+items\s+[\s\S]{3,800}?\s+order\s+summary/i.test(cleanFull)
+        || /swiggy\s+instamart|your\s+instamart\s+order|instamart\s+(?:order|summary|invoice|receipt|delivered|delivery|store|dark\s*store)|delivered\s+(?:from|by|via)\s+(?:swiggy\s+)?instamart|ordered\s+(?:from|on|via)\s+(?:swiggy\s+)?instamart/i.test(cleanFull);
+      const isInstamart = /instamart/i.test(fromLower)
+        || /instamart/i.test(subjLower)
+        || hasInstamartTemplate
+        || (!hasFoodTemplate && /\binstamart\b/i.test(cleanFull));
       const NUM = '([0-9][0-9,]*(?:\\.[0-9]{1,2})?)';
       const CUR = '(?:INR|Rs\\.?|₹)';
 
