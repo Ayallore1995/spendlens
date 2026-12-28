@@ -286,6 +286,52 @@ function doGet(e) {
   }
 }
 
+function doPost(e) {
+  try {
+    const body = (e && e.postData && e.postData.contents) ? JSON.parse(e.postData.contents) : {};
+    const token = body.token || '';
+    if (!SYNC_TOKEN || token !== SYNC_TOKEN) {
+      return ContentService.createTextOutput(JSON.stringify({ error: 'Unauthorized: invalid token' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    const action = String(body.action || '').toLowerCase();
+    if (action === 'save_backup') {
+      const content = typeof body.content === 'string' ? body.content : JSON.stringify(body.backup || {});
+      if (!content || content.length < 2) {
+        return ContentService.createTextOutput(JSON.stringify({ error: 'Empty backup payload' }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+      const rawName = String(body.fileName || `spendlens_backup_${new Date().toISOString().slice(0, 10)}.json`);
+      const fileName = rawName.replace(/[^A-Za-z0-9._\-]/g, '_');
+      const folderName = 'SpendLens Backups';
+      const folders = DriveApp.getFoldersByName(folderName);
+      const folder = folders.hasNext() ? folders.next() : DriveApp.createFolder(folderName);
+      const existing = folder.getFilesByName(fileName);
+      let file;
+      if (existing.hasNext()) {
+        file = existing.next();
+        file.setContent(content);
+      } else {
+        file = folder.createFile(fileName, content, 'application/json');
+      }
+      return ContentService.createTextOutput(JSON.stringify({
+        ok: true,
+        action: 'save_backup',
+        fileName,
+        folderName,
+        fileId: file.getId(),
+        url: file.getUrl(),
+        kb: Math.max(1, Math.round(content.length / 1024))
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+    return ContentService.createTextOutput(JSON.stringify({ error: `Unknown action: ${action}` }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ error: String(err) }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
 // =========================================================================
 // 4. Daily Google Calendar Reminders for Credit Card Bills
 //    - Add "https://www.googleapis.com/auth/calendar.events" to appsscript.json

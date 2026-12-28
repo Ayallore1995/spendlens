@@ -137,4 +137,13 @@ describe('CC Paid/Not Paid & Gmail Apps Script Contract', () => {
     assert.match(appJs, /billCycleLabel/);
     assert.match(gs, /reversal OR reversed OR refund/);
   });
+
+  it('v96: supports 1-tap Save Backup to Google Drive via Apps Script doPost', () => {
+    assert.match(html, /id="saveBackupToDriveBtn"/);
+    assert.match(appJs, /saveBackupToDriveBtn/);
+    assert.match(appJs, /action:\s*'save_backup'/);
+    assert.match(gs, /function\s+doPost\s*\(/);
+    assert.match(gs, /action === 'save_backup'/);
+    assert.match(gs, /DriveApp/);
+  });
 });

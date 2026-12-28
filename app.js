@@ -3413,8 +3413,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('navBackBtn')?.addEventListener('click', () => goBack(false));
   window.addEventListener('popstate', () => goBack(true));
 
-  // Backup (strips secret sync token; supports Capacitor native Filesystem+Share, Web Share, minified clipboard, and desktop download!)
-  document.getElementById('exportBackupBtn').addEventListener('click', async () => {
+  const buildSafeBackupJson = () => {
     const safeBackup = {
       ownerName: state.ownerName,
       rawTransactions: state.rawTransactions,
@@ -3429,6 +3428,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const jsonStr = JSON.stringify(safeBackup); // compact JSON saves ~50% size
     const kb = Math.max(1, Math.round(jsonStr.length / 1024));
     const fileName = `spendlens_backup_${new Date().toISOString().slice(0, 10)}.json`;
+    return { jsonStr, kb, fileName };
+  };
+
+  // Backup (strips secret sync token; supports Capacitor native Filesystem+Share, Web Share, minified clipboard, and desktop download!)
+  document.getElementById('exportBackupBtn').addEventListener('click', async () => {
+    const { jsonStr, kb, fileName } = buildSafeBackupJson();
 
     if (state.rawTransactions.length === 0 && Object.keys(state.creditCards || {}).length === 0) {
       showToast('Nothing to export yet!');
@@ -3484,7 +3489,7 @@ document.addEventListener('DOMContentLoaded', () => {
           return;
         } catch {}
       }
-      showToast(`Backup is ${kb} KB (too large for old APK WebView). Tap "📋 Copy Cards & Rules" to save your settings, or export from PC!`);
+      showToast(`Backup is ${kb} KB (too large for APK WebView). Tap "☁️ Save Backup to Drive" to save the full JSON!`);
       return;
     }
 
@@ -3497,6 +3502,57 @@ document.addEventListener('DOMContentLoaded', () => {
     a.click();
     a.remove();
     showToast(`Downloaded ${state.rawTransactions.length} txns (${kb} KB)!`);
+  });
+
+  // 1-Tap Save Full Backup to Google Drive via Apps Script (works for multi-MB backups on any Android APK!)
+  document.getElementById('saveBackupToDriveBtn')?.addEventListener('click', async () => {
+    const syncUrl = (state.syncConfig?.url || '').trim();
+    const syncToken = (state.syncConfig?.token || '').trim();
+    if (!syncUrl || !syncToken) {
+      showToast('Set your Gmail Sync URL & Token in Setup first.');
+      return;
+    }
+    if (state.rawTransactions.length === 0 && Object.keys(state.creditCards || {}).length === 0) {
+      showToast('Nothing to export yet!');
+      return;
+    }
+    const btn = document.getElementById('saveBackupToDriveBtn');
+    const origText = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '☁️ Saving…';
+    }
+    try {
+      const { jsonStr, kb, fileName } = buildSafeBackupJson();
+      showToast(`Uploading ${fileName} (${kb} KB) to Google Drive…`);
+      // Use text/plain to keep this a CORS simple request (no OPTIONS preflight on Apps Script)
+      const res = await fetch(syncUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          token: syncToken,
+          action: 'save_backup',
+          fileName,
+          content: jsonStr
+        })
+      });
+      const text = await res.text();
+      let data = {};
+      try { data = JSON.parse(text); } catch {
+        throw new Error('Apps Script needs the v96 doPost update & redeploy.');
+      }
+      if (!data || !data.ok) {
+        throw new Error(data?.error || 'Drive save failed — redeploy Apps Script with v96.');
+      }
+      showToast(`Saved ${data.fileName || fileName} (${data.kb || kb} KB) to Google Drive → SpendLens Backups!`);
+    } catch (err) {
+      showToast(`Drive backup error: ${err?.message || err}`);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origText || '☁️ Save Backup to Drive';
+      }
+    }
   });
 
   // Lightweight Settings + Cards + Rules + Colors Backup (always < 20 KB — works on ANY Android WebView!)
